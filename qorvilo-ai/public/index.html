@@ -21,7 +21,7 @@
 <script src="app.js" defer></script>
 </head>
 
-<body>
+<body class="auth-loading">
     
     <div id="anomaly-toast-container"
      aria-live="polite"
@@ -40,7 +40,7 @@
 
         <div class="topbar-actions">
           <button class="icon-button" id="theme-toggle" aria-label="Switch theme">☼</button>
-          <button class="profile-button">Q</button>
+          <button class="profile-button" id="account-button" type="button" aria-label="Open account sign in">Q</button>
         </div>
       </header>
 
@@ -802,41 +802,46 @@
 <section class="panel tab-panel" id="tab-accounts" data-tab-panel="accounts" hidden>
   <div class="panel-header">
     <div>
-      <h2>Customer Accounts &amp; Backend Sign In</h2>
-      <p class="muted">Sign in or register against your Qorvilo SQLite backend to sync transactions, budgets, and settings per customer.</p>
+      <h2>Sign in to QORVILO</h2>
+      <p class="muted">Access your private financial workspace, transactions, and saved settings.</p>
     </div>
     <button type="button" id="qorvilo-api-logout-btn" class="secondary-button">Sign Out</button>
   </div>
 
-  <div id="qorvilo-api-session-banner" class="qorvilo-cust-banner"></div>
+  <div id="qorvilo-api-session-banner" class="qorvilo-cust-banner" role="status" aria-live="polite"></div>
 
   <div class="qorvilo-auth-split">
-    <form id="qorvilo-api-login-form" class="qorvilo-auth-card">
+    <form id="qorvilo-api-login-form" class="qorvilo-auth-card" autocomplete="on">
       <h3>Sign In</h3>
-      <input type="text" id="qorvilo-api-login-id" placeholder="Email or Customer ID (e.g. jeff@qorvilo.app)" required>
-      <input type="password" id="qorvilo-api-login-pass" placeholder="Password" required>
-      <button type="submit" class="primary-button">Sign In to Backend</button>
-      <div id="qorvilo-api-login-msg" class="muted" style="font-size:12px;"></div>
+      <label for="qorvilo-api-login-id">Email or customer ID</label>
+      <input type="text" id="qorvilo-api-login-id" name="username" autocomplete="username" placeholder="you@example.com" required>
+      <label for="qorvilo-api-login-pass">Password</label>
+      <input type="password" id="qorvilo-api-login-pass" name="password" autocomplete="current-password" required>
+      <button type="submit" class="primary-button">Sign In</button>
+      <div id="qorvilo-api-login-msg" class="auth-feedback" role="status" aria-live="polite"></div>
     </form>
 
-    <form id="qorvilo-api-register-form" class="qorvilo-auth-card">
-      <h3>Create Customer Account</h3>
-      <input type="text" id="qorvilo-api-reg-name" placeholder="Full name" required>
-      <input type="email" id="qorvilo-api-reg-email" placeholder="Email address" required>
-      <input type="text" id="qorvilo-api-reg-phone" placeholder="Phone (e.g. +254712000101)">
-      <select id="qorvilo-api-reg-plan">
+    <form id="qorvilo-api-register-form" class="qorvilo-auth-card" autocomplete="on">
+      <h3>Create your account</h3>
+      <label for="qorvilo-api-reg-name">Full name</label>
+      <input type="text" id="qorvilo-api-reg-name" name="name" autocomplete="name" maxlength="100" required>
+      <label for="qorvilo-api-reg-email">Email address</label>
+      <input type="email" id="qorvilo-api-reg-email" name="email" autocomplete="email" maxlength="254" required>
+      <label for="qorvilo-api-reg-phone">Phone <span class="muted">(optional)</span></label>
+      <input type="tel" id="qorvilo-api-reg-phone" name="tel" autocomplete="tel" maxlength="30" placeholder="+254712000101">
+      <label for="qorvilo-api-reg-plan">Plan</label>
+      <select id="qorvilo-api-reg-plan" name="plan">
         <option value="Standard">Standard</option>
         <option value="Pro / Business">Pro / Business</option>
         <option value="Enterprise">Enterprise</option>
       </select>
-      <input type="password" id="qorvilo-api-reg-pass" placeholder="Password (min 6 characters)" minlength="6" required>
-      <button type="submit" class="primary-button">Register &amp; Sign In</button>
-      <hr style="margin:14px 0;opacity:0.2;">
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-        <button type="button" id="qorvilo-api-reset-btn" class="secondary-button">Clear Imported Data</button>
-      </div>
-      <div id="qorvilo-workspace-reset-msg" class="muted" style="font-size:12px;margin-top:6px;"></div>
-      <div id="qorvilo-api-reg-msg" class="muted" style="font-size:12px;"></div>
+      <label for="qorvilo-api-reg-pass">Password</label>
+      <input type="password" id="qorvilo-api-reg-pass" name="new-password" autocomplete="new-password" minlength="8" maxlength="128" aria-describedby="qorvilo-password-hint" required>
+      <small id="qorvilo-password-hint" class="muted">Use at least 8 characters.</small>
+      <label for="qorvilo-api-reg-confirm">Confirm password</label>
+      <input type="password" id="qorvilo-api-reg-confirm" name="confirm-password" autocomplete="new-password" minlength="8" maxlength="128" required>
+      <button type="submit" class="primary-button">Create Account</button>
+      <div id="qorvilo-api-reg-msg" class="auth-feedback" role="status" aria-live="polite"></div>
     </form>
   </div>
 </section>

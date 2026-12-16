@@ -79,23 +79,6 @@ function nextCustomerId() {
   return `CUS-${(nums.length ? Math.max(...nums) : 1000) + 1}`;
 }
 
-const existingCount = db.prepare("SELECT COUNT(*) AS cnt FROM customers").get().cnt;
-if (existingCount === 0) {
-  const demoId = "CUS-1001";
-  db.prepare(
-    "INSERT INTO customers (id, full_name, email, phone, plan, status, password_hash, created_at) VALUES (?, ?, ?, ?, ?, 'Active', ?, ?)"
-  ).run(
-    demoId,
-    "Jeff Mwangi",
-    "jeff@qorvilo.app",
-    "+254712000101",
-    "Pro / Business",
-    hashPassword("Qorvilo123!"),
-    new Date().toISOString().slice(0, 10)
-  );
-  db.prepare("INSERT OR IGNORE INTO customer_workspaces (customer_id) VALUES (?)").run(demoId);
-}
-
 function getWorkspace(customerId) {
   db.prepare("INSERT OR IGNORE INTO customer_workspaces (customer_id) VALUES (?)").run(customerId);
   const ws = db.prepare("SELECT * FROM customer_workspaces WHERE customer_id = ?").get(customerId);

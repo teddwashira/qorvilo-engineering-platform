@@ -2152,6 +2152,13 @@ aside.sidebar,
   font-size: 15px;
 }
 
+.qorvilo-auth-card label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: -6px;
+}
+
 .qorvilo-auth-card input,
 .qorvilo-auth-card select {
   padding: 9px 11px;
@@ -2159,4 +2166,65 @@ aside.sidebar,
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
+}
+
+.qorvilo-auth-card input:focus-visible,
+.qorvilo-auth-card select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.auth-feedback {
+  min-height: 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#tab-accounts:not([data-authenticated="true"]) #qorvilo-api-logout-btn {
+  display: none;
+}
+
+body.auth-required {
+  overflow: hidden;
+}
+
+body.auth-required .app-layout {
+  display: none !important;
+}
+
+body.auth-loading .app-layout {
+  display: none !important;
+}
+
+body.auth-required #tab-accounts,
+body.auth-loading #tab-accounts {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: block !important;
+  overflow-y: auto;
+  margin: 0;
+  padding: clamp(24px, 6vw, 72px);
+  border: 0;
+  border-radius: 0;
+  background:
+    radial-gradient(circle at 15% 15%, var(--glow1), transparent 38%),
+    radial-gradient(circle at 85% 85%, var(--glow2), transparent 38%),
+    var(--bg);
+}
+
+body.auth-required #tab-accounts > *,
+body.auth-loading #tab-accounts > * {
+  width: min(100%, 980px);
+  margin-right: auto;
+  margin-left: auto;
+}
+
+body.auth-required #tab-accounts > .panel-header,
+body.auth-loading #tab-accounts > .panel-header {
+  margin-top: 5vh;
+}
+
+#tab-accounts[data-authenticated="true"] .qorvilo-auth-split {
+  display: none;
 }

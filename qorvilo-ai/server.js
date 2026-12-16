@@ -122,8 +122,6 @@ app.use(
     }
   })
 );
-app.use("/api", require("./routes/statements"));
-
 // =====================================
 // QORVILO GEOAPIFY MAP TILE PROXY
 // =====================================
@@ -716,25 +714,45 @@ function setQorviloSession(customerId, res) {
 
 app.post("/api/auth/register", authLimiter, (req, res) => {
   const { name, email, phone = "", password, plan = "Standard" } = req.body || {};
-  if (!name || !email || !password || String(password).length < 6) {
-    return res.status(400).json({ error: "Name, email, and a password (6+ chars) are required." });
+  const cleanName = typeof name === "string" ? name.trim() : "";
+  const cleanEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+  const cleanPhone = typeof phone === "string" ? phone.trim() : "";
+  const validPlans = ["Standard", "Pro / Business", "Enterprise"];
+  if (
+    !cleanName ||
+    cleanName.length > 100 ||
+    cleanEmail.length > 254 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) ||
+    cleanPhone.length > 30 ||
+    typeof password !== "string" ||
+    password.length < 8 ||
+    password.length > 128 ||
+    !validPlans.includes(plan)
+  ) {
+    return res.status(400).json({ error: "Enter a valid name, email, plan, and a password between 8 and 128 characters." });
   }
-  const cleanEmail = String(email).trim().toLowerCase();
   if (db.prepare("SELECT id FROM customers WHERE email = ?").get(cleanEmail)) {
     return res.status(409).json({ error: "An account with that email already exists." });
   }
   const id = nextCustomerId();
   const createdAt = new Date().toISOString().slice(0, 10);
-  db.prepare("INSERT INTO customers (id, full_name, email, phone, plan, status, password_hash, created_at) VALUES (?, ?, ?, ?, ?, 'Active', ?, ?)").run(id, String(name).trim(), cleanEmail, String(phone).trim(), String(plan), hashPassword(password), createdAt);
+  db.prepare("INSERT INTO customers (id, full_name, email, phone, plan, status, password_hash, created_at) VALUES (?, ?, ?, ?, ?, 'Active', ?, ?)").run(id, cleanName, cleanEmail, cleanPhone, plan, hashPassword(password), createdAt);
   db.prepare("INSERT OR IGNORE INTO customer_workspaces (customer_id) VALUES (?)").run(id);
   setQorviloSession(id, res);
-  const customer = { id, name: String(name).trim(), email: cleanEmail, phone: String(phone).trim(), plan: String(plan), status: "Active" };
+  const customer = { id, name: cleanName, email: cleanEmail, phone: cleanPhone, plan, status: "Active" };
   return res.status(201).json({ customer, workspace: getWorkspace(id) });
 });
 
 app.post("/api/auth/login", authLimiter, (req, res) => {
   const { identifier, password } = req.body || {};
-  if (!identifier || !password) return res.status(400).json({ error: "Email/ID and password are required." });
+  if (
+    typeof identifier !== "string" ||
+    !identifier.trim() ||
+    identifier.length > 254 ||
+    typeof password !== "string" ||
+    !password ||
+    password.length > 128
+  ) return res.status(400).json({ error: "Enter a valid email/customer ID and password." });
   const clean = String(identifier).trim().toLowerCase();
   const row = db.prepare("SELECT * FROM customers WHERE lower(email) = ? OR lower(id) = ?").get(clean, clean);
   if (!row || !verifyPassword(password, row.password_hash)) return res.status(401).json({ error: "Invalid email/ID or password." });
@@ -777,6 +795,11 @@ app.put("/api/budgets", (req, res) => {
   db.prepare("UPDATE customer_workspaces SET budgets_json = ?, savings_target = ?, settings_json = ? WHERE customer_id = ?").run(JSON.stringify(budgets), Math.max(0, Number(savingsTarget) || 0), JSON.stringify(nextSettings), customer.id);
   return res.json({ ok: true, workspace: getWorkspace(customer.id) });
 });
+
+app.use("/api", (req, res, next) => {
+  req.qorviloCustomer = readQorviloSession(req);
+  next();
+}, require("./routes/statements"));
 
 
 // === QORVILO M-PESA STATEMENT IMPORT (SQLITE PER CUSTOMER) ===

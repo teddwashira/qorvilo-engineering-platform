@@ -3,8 +3,9 @@
     name: qorvilo-ai
     runtime: node
     plan: starter
-    buildCommand: npm install
+    buildCommand: npm ci
     startCommand: node server.js
+    healthCheckPath: /api/health
     disk:
       name: qorvilo-data
       mountPath: /var/data

@@ -4529,11 +4529,25 @@ marker.on("click", () => {
   }
 
   function applyWorkspaceToUi(customer, workspace, dashboardTransactions) {
-    if (Array.isArray(dashboardTransactions)) {
-      window.transactions = dashboardTransactions;
+    const accountTransactions = Array.isArray(dashboardTransactions)
+      ? dashboardTransactions.map((transaction) => {
+        const direction = String(transaction.direction || "").toLowerCase();
+        return Object.assign({}, transaction, {
+          type: transaction.type || (["in", "income", "credit"].includes(direction) ? "income" : "expense"),
+          description: transaction.description || transaction.details || transaction.merchant || "Imported transaction",
+          date: transaction.date || String(transaction.datetime || "").slice(0, 10)
+        });
+      })
+      : (!customer && isHttp ? [] : null);
+
+    if (accountTransactions) {
+      transactions = accountTransactions;
+      window.transactions = accountTransactions;
       try {
-        localStorage.setItem("qorvilo_transactions_v1", JSON.stringify(dashboardTransactions));
+        localStorage.setItem("qorvilo-transactions", JSON.stringify(accountTransactions));
+        localStorage.setItem("qorvilo_transactions_v1", JSON.stringify(accountTransactions));
       } catch (_) {}
+      updateDashboard();
     }
 
     if (workspace && workspace.settings) {
@@ -4564,8 +4578,26 @@ marker.on("click", () => {
           "<div><strong>Local File Mode</strong><div class='muted' style='font-size:12px;'>Start <code>node server.js</code> and open <code>http://localhost:3000</code> to use SQLite customer login &amp; sync.</div></div>";
       } else {
         banner.innerHTML =
-          "<div><strong>Not Signed In</strong><div class='muted' style='font-size:12px;'>Sign in with an existing customer account (e.g. <code>jeff@qorvilo.app</code> / <code>Qorvilo123!</code>) or register a new customer.</div></div>";
+          "<div><strong>Not signed in</strong><div class='muted' style='font-size:12px;'>Sign in to access your saved workspace, or create an account to get started.</div></div>";
       }
+    }
+
+    document.body.classList.remove("auth-loading");
+    document.body.classList.toggle("auth-required", isHttp && !customer);
+    const accountsPanel = document.getElementById("tab-accounts");
+    if (accountsPanel) {
+      accountsPanel.dataset.authenticated = customer ? "true" : "false";
+      if (isHttp && !customer) {
+        accountsPanel.hidden = false;
+        accountsPanel.style.setProperty("display", "block", "important");
+      }
+    }
+
+    const accountButton = document.getElementById("account-button");
+    if (accountButton) {
+      accountButton.textContent = customer ? String(customer.name || "Q").trim().charAt(0).toUpperCase() || "Q" : "Q";
+      accountButton.setAttribute("aria-label", customer ? "Open account for " + customer.name : "Open account sign in");
+      accountButton.title = customer ? customer.name : "Account sign in";
     }
 
     if (typeof window.qorviloSyncBudget === "function") {
@@ -4589,8 +4621,13 @@ marker.on("click", () => {
       } else {
         applyWorkspaceToUi(null, null, null);
       }
-    } catch (_) {
+    } catch (error) {
       applyWorkspaceToUi(null, null, null);
+      const banner = document.getElementById("qorvilo-api-session-banner");
+      if (banner) {
+        banner.textContent = "Could not verify your account session. Check your connection and try signing in again.";
+      }
+      console.error("QORVILO: session check failed:", error);
     }
   }
 
@@ -4627,17 +4664,22 @@ marker.on("click", () => {
       const msgEl = document.getElementById("qorvilo-api-login-msg");
       const identifier = (document.getElementById("qorvilo-api-login-id")?.value || "").trim();
       const password = document.getElementById("qorvilo-api-login-pass")?.value || "";
+      const submitButton = loginForm.querySelector('button[type="submit"]');
       if (msgEl) msgEl.textContent = "Signing in...";
+      if (submitButton) submitButton.disabled = true;
       try {
         const res = await api("/api/auth/login", {
           method: "POST",
           body: JSON.stringify({ identifier, password })
         });
-        const state = await api("/api/state", { method: "GET" });
-        applyWorkspaceToUi(state.customer, state.workspace, state.dashboardTransactions);
+        applyWorkspaceToUi(res.customer, res.workspace, res.workspace.transactions);
         if (msgEl) msgEl.textContent = "Signed in as " + res.customer.name + " (" + res.customer.id + ").";
+        loginForm.reset();
+        if (typeof window.qorviloOpenTab === "function") window.qorviloOpenTab("overview");
       } catch (err) {
         if (msgEl) msgEl.textContent = err.message;
+      } finally {
+        if (submitButton) submitButton.disabled = false;
       }
     });
   }
@@ -4652,26 +4694,44 @@ marker.on("click", () => {
       const phone = (document.getElementById("qorvilo-api-reg-phone")?.value || "").trim();
       const plan = document.getElementById("qorvilo-api-reg-plan")?.value || "Standard";
       const password = document.getElementById("qorvilo-api-reg-pass")?.value || "";
+      const confirmation = document.getElementById("qorvilo-api-reg-confirm")?.value || "";
+      const submitButton = regForm.querySelector('button[type="submit"]');
+      if (password !== confirmation) {
+        if (msgEl) msgEl.textContent = "Passwords do not match.";
+        return;
+      }
       if (msgEl) msgEl.textContent = "Creating customer account...";
+      if (submitButton) submitButton.disabled = true;
       try {
         const res = await api("/api/auth/register", {
           method: "POST",
           body: JSON.stringify({ name, email, phone, plan, password })
         });
-        const state = await api("/api/state", { method: "GET" });
-        applyWorkspaceToUi(state.customer, state.workspace, state.dashboardTransactions);
+        applyWorkspaceToUi(res.customer, res.workspace, res.workspace.transactions);
         if (msgEl) msgEl.textContent = "Created & signed in as " + res.customer.name + " (" + res.customer.id + ").";
+        regForm.reset();
+        if (typeof window.qorviloOpenTab === "function") window.qorviloOpenTab("overview");
       } catch (err) {
         if (msgEl) msgEl.textContent = err.message;
+      } finally {
+        if (submitButton) submitButton.disabled = false;
       }
     });
   }
 
+  document.getElementById("account-button")?.addEventListener("click", () => {
+    if (typeof window.qorviloOpenTab === "function") window.qorviloOpenTab("accounts");
+  });
+
   document.getElementById("qorvilo-api-logout-btn")?.addEventListener("click", async () => {
     try {
       if (isHttp) await api("/api/auth/logout", { method: "POST" });
-    } catch (_) {}
-    applyWorkspaceToUi(null, null, []);
+      applyWorkspaceToUi(null, null, []);
+      if (typeof window.qorviloOpenTab === "function") window.qorviloOpenTab("accounts");
+    } catch (_) {
+      const banner = document.getElementById("qorvilo-api-session-banner");
+      if (banner) banner.textContent = "Sign out failed. Please try again.";
+    }
   });
 
   if (document.readyState === "loading") {

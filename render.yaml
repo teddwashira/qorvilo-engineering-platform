@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: qorvilo-ai
+    runtime: node
+    rootDir: qorvilo-ai
+    plan: starter
+    buildCommand: npm ci
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    disk:
+      name: qorvilo-data
+      mountPath: /var/data
+      sizeGB: 5
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: QORVILO_SQLITE
+        value: /var/data/qorvilo.sqlite
+      - key: GEMINI_API_KEY
+        sync: false
