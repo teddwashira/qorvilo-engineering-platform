@@ -1,23 +1,34 @@
-# Deploy QORVILO AI on Render
+# Run QORVILO AI on Render Free
 
-The repository-root `render.yaml` configures a Node web service rooted at
-`qorvilo-ai`, with a persistent disk for customer accounts and financial data.
+The repository-root `render.yaml` creates a free Node web service rooted at
+`qorvilo-ai`. The app uses `better-sqlite3`; Render sets `QORVILO_SQLITE` to
+`/tmp/qorvilo.sqlite`, a writable location on the service's temporary
+filesystem. No paid persistent disk is required.
 
-1. Push the repository to GitHub and open Render's **New + → Blueprint** flow.
-2. Connect `teddwashira/qorvilo-engineering-platform` and select the root
-   `render.yaml` Blueprint.
-3. Enter `GEMINI_API_KEY` as a secret when Render prompts for it. Do not commit
-   the key or add it to this repository.
-4. Create the service and wait for `/api/health` to pass.
-5. Open the Render URL and register an account.
+## Deploy
 
-This Blueprint uses a paid Starter web service and a 5 GB persistent disk; the
-app's SQLite database is stored on that disk. The local `.env` and database
-files are ignored by Git and are not uploaded. Existing local account/statement
-data will not be copied to the hosted service.
+1. Push this repository to GitHub.
+2. Sign in to Render, choose **New + → Blueprint**, and connect
+   `teddwashira/qorvilo-engineering-platform`.
+3. Select the repository's root `render.yaml` and create the Blueprint.
+4. When prompted, enter `GEMINI_API_KEY` as a secret. The server will not start
+   without it. Never commit the key or put it in a checked-in file.
+5. Confirm the web service is on the **Free** plan and wait for deployment and
+   the `/api/health` health check to succeed.
+6. Open the service's `onrender.com` URL and register an account.
 
-Render's Free web service can host a disposable demo, but its filesystem is
-ephemeral: SQLite data is lost when the service spins down, restarts, or
-redeploys. Free Render Postgres also expires after 30 days. For durable free
-hosting, the app would need a separate database integration with an appropriate
-free-tier provider; the current SQLite deployment is not suitable for that.
+## SQLite and free-tier limits
+
+SQLite is initialized automatically when the server starts. The database is
+created at `QORVILO_SQLITE`; locally, the default is
+`qorvilo-ai/data/qorvilo.sqlite`, which can be overridden in `.env`.
+
+Render Free does not provide a persistent disk. Its filesystem, including
+`/tmp`, is temporary, so account and transaction data can disappear after a
+restart, redeploy, or service spin-down. Use this setup only for testing or a
+disposable demo; do not rely on it to retain financial records. Local `.env`
+and SQLite files are not uploaded, and existing local data is not migrated.
+
+For production or durable user data, deploy with storage that persists across
+restarts (for example, a paid Render disk with SQLite, or an external database)
+and update `QORVILO_SQLITE` or the database integration accordingly.
