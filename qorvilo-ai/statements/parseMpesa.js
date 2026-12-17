@@ -35,7 +35,7 @@ function buildTx(receipt, date, time, details, status, nums) {
     // amount + balance, direction resolved later from balance movement
     amount = Math.abs(nums[0]);
     balance = nums[1];
-    direction = null;
+    direction = nums[0] < 0 ? 'out' : null;
   } else {
     return null;
   }

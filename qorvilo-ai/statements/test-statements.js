@@ -44,6 +44,9 @@ assert.deepStrictEqual(parseStatementText(text + '\n' + text).length, 18, 'dupli
 // 2. 2-number rows resolve direction from the balance movement
 const two = parseStatementText('QX00000001 2026-08-01 09:00:00 Funds received from - 2547****9 BOB Completed 1,000.00 5,000.00 QX00000002 2026-08-02 09:00:00 Pay Bill to 1 - FOO Completed 200.00 4,800.00');
 assert.deepStrictEqual(two.map((t) => t.direction), ['in', 'out']);
+const signedDebit = parseStatementText('QX00000003 2026-08-03 09:00:00 Transaction Completed -7,800.00 3,016.56');
+assert.strictEqual(signedDebit[0].direction, 'out', 'explicitly negative amount is a debit');
+assert.strictEqual(signedDebit[0].amount, 7800);
 
 // 3. CSV
 const csv = parseStatementCsv('Receipt No,Completion Time,Details,Transaction Status,Paid In,Withdrawn,Balance\nCSV0000001,2026-08-01 09:00:00,"Merchant Payment to 5 - NAIVAS, WESTLANDS",Completed,0.00,"1,500.00","8,500.00"');
