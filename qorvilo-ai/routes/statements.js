@@ -6,6 +6,7 @@ const path = require('path');
 const { db, getWorkspace } = require('../db');
 const { categorize, CATEGORIES } = require('../statements/categorize');
 const { parseStatementText, parseStatementCsv, txFingerprint } = require('../statements/parseMpesa');
+const { isAirtelStatementText, parseAirtelStatementText } = require('../statements/parseAirtel');
 const { extractPdfText } = require('../statements/pdfText');
 const analytics = require('../statements/analytics');
 
@@ -66,21 +67,24 @@ function customerWorkspace(req) {
   return getWorkspace(req.qorviloCustomer.id);
 }
 
-// Upload a Safaricom statement (PDF or CSV). Body: multipart file, password (optional)
+// Upload a Safaricom or Airtel Money statement (PDF or CSV). Body: multipart file, password (optional)
 router.post('/statements/upload', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'no_file' });
     const ext = path.extname(req.file.originalname).toLowerCase();
     let parsed;
     if (ext === '.pdf') {
-      parsed = parseStatementText(await extractPdfText(req.file.buffer, req.body.password));
+      const pdfText = await extractPdfText(req.file.buffer, req.body.password);
+      parsed = isAirtelStatementText(pdfText)
+        ? parseAirtelStatementText(pdfText)
+        : parseStatementText(pdfText);
     } else if (ext === '.csv') {
       parsed = parseStatementCsv(req.file.buffer.toString('utf8'));
     } else {
-      return res.status(400).json({ error: 'unsupported_type', message: 'Upload the M-PESA statement as PDF or CSV.' });
+      return res.status(400).json({ error: 'unsupported_type', message: 'Upload the statement as PDF or CSV.' });
     }
     if (!parsed.length) {
-      return res.status(422).json({ error: 'no_transactions', message: 'No transactions found. Is this an M-PESA statement?' });
+      return res.status(422).json({ error: 'no_transactions', message: 'No transactions found. Is this a supported statement?' });
     }
 
     const workspace = customerWorkspace(req);
