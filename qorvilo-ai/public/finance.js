@@ -6,7 +6,19 @@
   const root = document.getElementById('finance-root');
   if (!root) return;
 
-  const state = { tab: 'budget', month: new Date().toISOString().slice(0, 7), categories: [] };
+  const state = {
+    tab: 'budget',
+    month: new Date().toISOString().slice(0, 7),
+    categories: [],
+    loanInputs: {
+      purpose: 'personal',
+      requestedAmount: '',
+      annualRatePct: '18',
+      termMonths: '12',
+      monthlyIncome: null,
+      monthlyOutflow: null,
+    },
+  };
   const kes = (n) => 'KES ' + Math.round(n).toLocaleString('en-KE');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -60,12 +72,13 @@
       <div>
         <span class="insight-tag">QORVILO INTELLIGENCE</span>
         <h2>My Money</h2>
-        <p>Import your M-PESA statement, review your spending and set budgets.</p>
+        <p>Import statements, manage budgets and plan borrowing with cash-flow estimates.</p>
       </div>
     </div>
     <div class="fin-tabs" role="tablist">
       <button data-tab="budget" role="tab">Budget</button>
       <button data-tab="transactions" role="tab">Transactions</button>
+      <button data-tab="loans" role="tab">Loans</button>
       <input type="month" id="fin-month" aria-label="Month">
     </div>
     <div id="fin-insights"></div>
@@ -91,7 +104,9 @@
     root.querySelectorAll('.fin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
     body.innerHTML = '<p class="fin-muted">Loading…</p>';
     try {
-      await (state.tab === 'budget' ? renderBudget() : renderTransactions());
+      if (state.tab === 'budget') await renderBudget();
+      else if (state.tab === 'loans') await renderLoans();
+      else await renderTransactions();
       renderInsights();
     } catch (e) {
       body.innerHTML = `<p class="fin-error">${esc(e.message)}</p>`;
@@ -225,6 +240,104 @@
         msg.className = 'fin-error';
         msg.textContent = e.message;
       }
+    });
+  }
+
+  // ---------- Loan planning ----------
+  async function renderLoans() {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(state.loanInputs)) {
+      if (value !== null && value !== '') params.set(key, value);
+    }
+    const a = await api('/api/loan-assessment?' + params.toString());
+    const incomeValue = state.loanInputs.monthlyIncome === null
+      ? a.averageMonthlyIncome ?? ''
+      : state.loanInputs.monthlyIncome;
+    const outflowValue = state.loanInputs.monthlyOutflow === null
+      ? a.averageMonthlyOutflow ?? ''
+      : state.loanInputs.monthlyOutflow;
+    const status = {
+      limited_data: ['More information needed', 'Import completed statements or enter both monthly income and outflows to calculate a cash-flow estimate.'],
+      no_income: ['No income entered', 'Enter your average monthly income to estimate a repayment limit.'],
+      no_surplus: ['No repayment capacity shown', 'Your recorded outflows meet or exceed income. Review the figures before considering more borrowing.'],
+      amount_available: ['Estimate available', 'Enter a loan amount to compare its estimated repayment with your cash-flow limit.'],
+      within_limit: ['Within the estimate', 'The estimated payment is within this planner’s limit; this is not lender approval.'],
+      above_limit: ['Above the estimate', 'The requested amount’s estimated payment is higher than this planner’s cash-flow limit.'],
+    }[a.cashflowStatus];
+    const historyNote = a.dataConfidence === 'self_reported'
+      ? 'Using figures you entered.'
+      : a.historyMonths
+        ? `Based on ${a.historyMonths} completed month${a.historyMonths === 1 ? '' : 's'} of categorized statement data.${a.historyMonths < 3 ? ' Limited history; treat estimates cautiously.' : ''}`
+        : 'No completed statement history is available yet.';
+    const displayAmount = (value) => value === null ? '—' : kes(value);
+
+    body.innerHTML = `${uploadBox()}
+      <section class="fin-loan" aria-labelledby="fin-loan-title">
+        <div class="fin-loan-heading">
+          <div>
+            <h3 id="fin-loan-title">Loan planner</h3>
+            <p class="fin-muted">${esc(historyNote)} You can edit the monthly figures if your statements are incomplete.</p>
+          </div>
+        </div>
+        <form id="fin-loan-form" class="fin-loan-form">
+          <label>What is the loan for?
+            <select name="purpose">
+              <option value="personal"${a.purpose === 'personal' ? ' selected' : ''}>Personal expense</option>
+              <option value="emergency"${a.purpose === 'emergency' ? ' selected' : ''}>Emergency</option>
+              <option value="business"${a.purpose === 'business' ? ' selected' : ''}>Business</option>
+              <option value="asset"${a.purpose === 'asset' ? ' selected' : ''}>Asset purchase</option>
+              <option value="education"${a.purpose === 'education' ? ' selected' : ''}>Education</option>
+              <option value="consolidation"${a.purpose === 'consolidation' ? ' selected' : ''}>Debt consolidation</option>
+            </select>
+          </label>
+          <label>Loan amount requested (KES, optional)
+            <input name="requestedAmount" type="number" min="0" max="1000000000" step="100" value="${esc(state.loanInputs.requestedAmount)}" placeholder="e.g. 50000">
+          </label>
+          <label>Average monthly income (KES)
+            <input name="monthlyIncome" type="number" min="0" max="1000000000" step="100" value="${esc(incomeValue)}" placeholder="Enter monthly income" required>
+          </label>
+          <label>Average monthly outflows (KES)
+            <input name="monthlyOutflow" type="number" min="0" max="1000000000" step="100" value="${esc(outflowValue)}" placeholder="Enter monthly outflows" required>
+          </label>
+          <label>Illustrative annual rate (%)
+            <input name="annualRatePct" type="number" min="0" max="100" step="0.1" value="${esc(a.annualRatePct)}" required>
+          </label>
+          <label>Repayment term (months)
+            <input name="termMonths" type="number" min="1" max="120" step="1" value="${esc(a.termMonths)}" required>
+          </label>
+          <button type="submit" class="primary-button">Calculate estimate</button>
+        </form>
+        <p class="fin-muted">Statement averages use completed months only and count recorded outflows except reversals. Adjust the figures if your statements or transaction categories are incomplete.</p>
+        <div class="fin-loan-result" aria-live="polite">
+          <h4>${esc(status[0])}</h4>
+          <p>${esc(status[1])}</p>
+          <div class="fin-loan-cards">
+            <div><small>Suggested maximum monthly payment</small><b>${displayAmount(a.maxMonthlyPayment)}</b></div>
+            <div><small>Indicative maximum loan</small><b>${a.cashflowStatus === 'limited_data' ? '—' : kes(a.estimatedMaxLoan)}</b></div>
+            <div><small>Estimated payment${a.requestedAmount === null ? ' (enter an amount)' : ''}</small><b>${displayAmount(a.estimatedMonthlyPayment)}</b></div>
+            <div><small>Estimated total repayment</small><b>${displayAmount(a.estimatedTotalRepayment)}</b></div>
+            <div><small>Estimated finance cost</small><b>${displayAmount(a.estimatedFinanceCost)}</b></div>
+          </div>
+          <h4>Loan type to compare: ${esc(a.recommendedType)}</h4>
+          <p>${esc(a.purposeGuidance)}</p>
+          <p class="fin-loan-disclaimer">Planning estimate only, not a lender’s eligibility decision or offer. The repayment model assumes a fixed reducing-balance annual rate and excludes fees, insurance, penalties and other lender requirements. The default 18% rate is illustrative, not a market quote; replace it with a lender’s disclosed rate.</p>
+          <h4>Before you accept an offer</h4>
+          <ul>
+            <li>Compare the total amount repayable, all fees, penalties and early-repayment terms.</li>
+            <li>Check the lender is licensed and review your credit report and existing obligations.</li>
+            <li>Keep the monthly payment within a budget that still covers essentials and savings.</li>
+          </ul>
+        </div>
+      </section>`;
+    wireUpload();
+
+    body.querySelector('#fin-loan-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const formData = new FormData(event.currentTarget);
+      state.loanInputs = Object.fromEntries(formData.entries());
+      renderLoans().catch((e) => {
+        body.querySelector('.fin-loan-result').innerHTML = `<p class="fin-error">${esc(e.message)}</p>`;
+      });
     });
   }
 

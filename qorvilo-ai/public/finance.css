@@ -47,6 +47,20 @@
 .fin-bar i { display: block; height: 100%; border-radius: 999px; }
 .fin-bar i.ok { background: var(--fin-ok); } .fin-bar i.warn { background: var(--fin-warn); } .fin-bar i.over { background: var(--fin-bad); }
 
+.fin-loan { border: 1px solid var(--fin-line); border-radius: 12px; padding: 1rem; background: var(--fin-surface); }
+.fin-loan-heading h3 { margin: 0 0 .25rem; }
+.fin-loan-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .8rem; align-items: end; margin: 1rem 0; }
+.fin-loan-form label { display: grid; gap: .35rem; font-size: .9rem; }
+.fin-loan-form input, .fin-loan-form select { width: 100%; min-height: 2.5rem; }
+.fin-loan-result { border-top: 1px solid var(--fin-line); padding-top: .8rem; }
+.fin-loan-result h4 { margin: .8rem 0 .3rem; }
+.fin-loan-result p { line-height: 1.5; }
+.fin-loan-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: .6rem; margin: .8rem 0 1rem; }
+.fin-loan-cards > div { border: 1px solid var(--fin-line); border-radius: 10px; padding: .65rem .8rem; display: grid; gap: .3rem; }
+.fin-loan-cards small { color: var(--fin-muted); }
+.fin-loan-cards b { font-size: 1.1rem; }
+.fin-loan-disclaimer { color: var(--fin-muted); font-size: .875rem; }
+
 .fin-check { display: block; margin: .2rem 0 .8rem; color: var(--fin-muted); }
 .fin-group { border: 1px solid var(--fin-line); border-radius: 10px; margin-bottom: .5rem; background: var(--fin-surface); }
 .fin-group > summary { display: flex; justify-content: space-between; padding: .7rem .9rem; cursor: pointer; list-style: none; }

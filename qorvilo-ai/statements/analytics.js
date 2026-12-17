@@ -126,6 +126,132 @@ function insights(db, month, now = new Date()) {
   return out;
 }
 
+const LOAN_PURPOSES = {
+  personal: {
+    type: 'Regulated personal installment loan',
+    guidance: 'Compare the annual rate, all fees, total repayment and early-repayment terms before accepting.',
+  },
+  emergency: {
+    type: 'Emergency funding or a small personal installment loan',
+    guidance: 'Check savings or a payment plan first. If borrowing is unavoidable, compare the full cost and avoid repeat short-term borrowing.',
+  },
+  business: {
+    type: 'Business working-capital loan',
+    guidance: 'Match repayments to reliable business cash flow and keep business borrowing separate from essential household spending.',
+  },
+  asset: {
+    type: 'Asset-finance loan',
+    guidance: 'Compare the deposit, total cost, insurance and what happens to the asset if you miss payments.',
+  },
+  education: {
+    type: 'Education loan or institution payment plan',
+    guidance: 'Compare disbursement timing, fees and repayment start dates against the school or institution payment plan.',
+  },
+  consolidation: {
+    type: 'Debt-consolidation loan',
+    guidance: 'Consolidate only if the total cost after fees is lower; a longer term can increase the total you repay.',
+  },
+};
+
+function loanAssessment(txs, options = {}, now = new Date()) {
+  const purpose = Object.prototype.hasOwnProperty.call(LOAN_PURPOSES, options.purpose)
+    ? options.purpose
+    : 'personal';
+  const annualRatePct = Number.isFinite(options.annualRatePct) ? options.annualRatePct : 18;
+  const termMonths = Number.isInteger(options.termMonths) ? options.termMonths : 12;
+  const requestedAmount = Number.isFinite(options.requestedAmount) && options.requestedAmount > 0
+    ? options.requestedAmount
+    : null;
+  const current = currentMonth(now);
+  const byMonth = {};
+
+  for (const t of txs) {
+    if (!t.date || monthOf(t) >= current) continue;
+    const month = (byMonth[monthOf(t)] ||= { income: 0, outflow: 0 });
+    if (t.direction === 'in' && t.category === 'Income') month.income += Number(t.amount) || 0;
+    if (t.direction === 'out' && t.category !== 'Reversal') month.outflow += Number(t.amount) || 0;
+  }
+
+  const months = Object.keys(byMonth).sort().reverse().slice(0, 3);
+  const historyMonths = months.length;
+  const averageMonthlyIncome = historyMonths
+    ? months.reduce((sum, month) => sum + byMonth[month].income, 0) / historyMonths
+    : null;
+  const averageMonthlyOutflow = historyMonths
+    ? months.reduce((sum, month) => sum + byMonth[month].outflow, 0) / historyMonths
+    : null;
+  const hasIncomeOverride = Number.isFinite(options.monthlyIncome);
+  const hasOutflowOverride = Number.isFinite(options.monthlyOutflow);
+  const monthlyIncome = hasIncomeOverride ? options.monthlyIncome : averageMonthlyIncome;
+  const monthlyOutflow = hasOutflowOverride ? options.monthlyOutflow : averageMonthlyOutflow;
+  const manualValuesDiffer =
+    (hasIncomeOverride && Math.round(options.monthlyIncome) !== Math.round(averageMonthlyIncome ?? NaN)) ||
+    (hasOutflowOverride && Math.round(options.monthlyOutflow) !== Math.round(averageMonthlyOutflow ?? NaN));
+  const hasCashflow = (monthlyIncome !== null && monthlyOutflow !== null) &&
+    (historyMonths > 0 || (hasIncomeOverride && hasOutflowOverride));
+  const monthlySurplus = hasCashflow ? monthlyIncome - monthlyOutflow : null;
+  const maxMonthlyPayment = hasCashflow && monthlyIncome > 0 && monthlySurplus > 0
+    ? Math.floor(Math.min(monthlySurplus * 0.3, monthlyIncome * 0.2))
+    : 0;
+  const monthlyRate = annualRatePct / 1200;
+  const estimatePrincipal = (payment) => {
+    if (payment <= 0) return 0;
+    if (monthlyRate === 0) return Math.floor(payment * termMonths);
+    return Math.floor(payment * (1 - Math.pow(1 + monthlyRate, -termMonths)) / monthlyRate);
+  };
+  const estimatedMaxLoan = estimatePrincipal(maxMonthlyPayment);
+  const estimatedMonthlyPayment = requestedAmount === null
+    ? null
+    : monthlyRate === 0
+      ? requestedAmount / termMonths
+      : requestedAmount * monthlyRate / (1 - Math.pow(1 + monthlyRate, -termMonths));
+  const estimatedTotalRepayment = estimatedMonthlyPayment === null
+    ? null
+    : Math.ceil(estimatedMonthlyPayment * termMonths);
+  const cashflowStatus = !hasCashflow
+    ? 'limited_data'
+    : monthlyIncome <= 0
+      ? 'no_income'
+      : maxMonthlyPayment <= 0
+        ? 'no_surplus'
+        : requestedAmount === null
+          ? 'amount_available'
+          : estimatedMonthlyPayment <= maxMonthlyPayment
+            ? 'within_limit'
+            : 'above_limit';
+  const purposeAdvice = LOAN_PURPOSES[purpose];
+
+  return {
+    purpose,
+    recommendedType: purposeAdvice.type,
+    purposeGuidance: purposeAdvice.guidance,
+    historyMonths,
+    dataConfidence: manualValuesDiffer && (hasIncomeOverride || hasOutflowOverride)
+      ? 'self_reported'
+      : historyMonths >= 3
+        ? 'better'
+        : historyMonths > 0
+          ? 'limited'
+          : 'none',
+    averageMonthlyIncome: averageMonthlyIncome === null ? null : Math.round(averageMonthlyIncome),
+    averageMonthlyOutflow: averageMonthlyOutflow === null ? null : Math.round(averageMonthlyOutflow),
+    monthlyIncome: monthlyIncome === null ? null : Math.round(monthlyIncome),
+    monthlyOutflow: monthlyOutflow === null ? null : Math.round(monthlyOutflow),
+    monthlySurplus: monthlySurplus === null ? null : Math.round(monthlySurplus),
+    maxMonthlyPayment,
+    estimatedMaxLoan,
+    requestedAmount,
+    annualRatePct,
+    termMonths,
+    estimatedMonthlyPayment: estimatedMonthlyPayment === null ? null : Math.ceil(estimatedMonthlyPayment),
+    estimatedTotalRepayment,
+    estimatedFinanceCost: estimatedTotalRepayment === null
+      ? null
+      : Math.max(0, estimatedTotalRepayment - requestedAmount),
+    cashflowStatus,
+  };
+}
+
 // Statement rows -> the shape app.js keeps in localStorage ({id, description, amount, category, type, date}).
 // Only real income and real spending are exported; loans, savings moves and reversals would distort totals.
 function toDashboardTransactions(txs) {
@@ -137,4 +263,12 @@ function toDashboardTransactions(txs) {
     }));
 }
 
-module.exports = { groupByMonth, monthlySummary, budgetView, insights, currentMonth, toDashboardTransactions };
+module.exports = {
+  groupByMonth,
+  monthlySummary,
+  budgetView,
+  insights,
+  currentMonth,
+  loanAssessment,
+  toDashboardTransactions,
+};

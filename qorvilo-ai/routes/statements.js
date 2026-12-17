@@ -243,6 +243,39 @@ router.put('/budget', (req, res) => {
   res.json({ ok: true });
 });
 
+router.get('/loan-assessment', (req, res) => {
+  const purpose = req.query.purpose || 'personal';
+  const purposes = ['personal', 'emergency', 'business', 'asset', 'education', 'consolidation'];
+  if (typeof purpose !== 'string' || !purposes.includes(purpose)) {
+    return res.status(400).json({ error: 'bad_loan_input', message: 'Choose a supported loan purpose.' });
+  }
+
+  const specs = {
+    requestedAmount: { min: 0, max: 1000000000 },
+    annualRatePct: { min: 0, max: 100 },
+    termMonths: { min: 1, max: 120, integer: true },
+    monthlyIncome: { min: 0, max: 1000000000 },
+    monthlyOutflow: { min: 0, max: 1000000000 },
+  };
+  const options = { purpose };
+  for (const [name, spec] of Object.entries(specs)) {
+    const raw = req.query[name];
+    if (raw === undefined || raw === '') continue;
+    const value = Number(raw);
+    if (
+      !Number.isFinite(value) ||
+      value < spec.min ||
+      value > spec.max ||
+      (spec.integer && !Number.isInteger(value))
+    ) {
+      return res.status(400).json({ error: 'bad_loan_input', message: `Enter a valid ${name}.` });
+    }
+    options[name] = value;
+  }
+
+  res.json(analytics.loanAssessment(customerWorkspace(req).transactions, options));
+});
+
 router.get('/insights', (req, res) => res.json({ insights: analytics.insights(customerWorkspace(req), monthParam(req.query.month)) }));
 
 // The dashboard (app.js) pulls this to merge statement data into its own transaction list.

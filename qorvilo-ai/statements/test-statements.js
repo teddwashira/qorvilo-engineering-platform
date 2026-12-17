@@ -98,6 +98,25 @@ for (const t of txs) {
   db.transactions.push({ ...t, category: c.category, confidence: c.confidence, merchant: c.merchant, manual: false });
 }
 const now = new Date('2026-11-10T10:00:00Z');
+const loanEstimate = analytics.loanAssessment(db.transactions, {
+  purpose: 'education', requestedAmount: 100000, annualRatePct: 18, termMonths: 12,
+}, now);
+assert.strictEqual(loanEstimate.historyMonths, 3);
+assert.strictEqual(loanEstimate.monthlyIncome, 60000);
+assert.strictEqual(loanEstimate.cashflowStatus, 'within_limit');
+assert.strictEqual(loanEstimate.recommendedType, 'Education loan or institution payment plan');
+assert.strictEqual(loanEstimate.dataConfidence, 'better');
+assert.strictEqual(analytics.loanAssessment(db.transactions, {
+  monthlyIncome: 60000, monthlyOutflow: loanEstimate.averageMonthlyOutflow,
+}, now).dataConfidence, 'better');
+const manualLoanEstimate = analytics.loanAssessment([], {
+  monthlyIncome: 100000, monthlyOutflow: 50000, requestedAmount: 100000,
+  annualRatePct: 18, termMonths: 12,
+}, now);
+assert.strictEqual(manualLoanEstimate.dataConfidence, 'self_reported');
+assert.strictEqual(manualLoanEstimate.maxMonthlyPayment, 15000);
+assert.strictEqual(manualLoanEstimate.cashflowStatus, 'within_limit');
+assert.strictEqual(analytics.loanAssessment([], {}, now).cashflowStatus, 'limited_data');
 const summary = analytics.monthlySummary(db.transactions, now);
 assert.deepStrictEqual(summary.map((s) => s.month), ['2026-08', '2026-09', '2026-10']);
 assert.strictEqual(summary[0].income, 60000);
