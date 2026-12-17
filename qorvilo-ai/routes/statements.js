@@ -5,8 +5,11 @@ const multer = require('multer');
 const path = require('path');
 const { db, getWorkspace } = require('../db');
 const { categorize, CATEGORIES } = require('../statements/categorize');
-const { parseStatementText, parseStatementCsv, txFingerprint } = require('../statements/parseMpesa');
-const { isAirtelStatementText, parseAirtelStatementText } = require('../statements/parseAirtel');
+const {
+  parseAnyStatementText,
+  parseAnyStatementCsv,
+  txFingerprint,
+} = require('../statements/parseStatement');
 const { extractPdfText } = require('../statements/pdfText');
 const analytics = require('../statements/analytics');
 
@@ -67,37 +70,51 @@ function customerWorkspace(req) {
   return getWorkspace(req.qorviloCustomer.id);
 }
 
-// Upload a Safaricom or Airtel Money statement (PDF or CSV). Body: multipart file, password (optional)
+// Upload an M-PESA or Airtel Money statement (PDF or CSV). Body: multipart file, password (optional)
 router.post('/statements/upload', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'no_file' });
     const ext = path.extname(req.file.originalname).toLowerCase();
     let parsed;
+
     if (ext === '.pdf') {
       const pdfText = await extractPdfText(req.file.buffer, req.body.password);
-      parsed = isAirtelStatementText(pdfText)
-        ? parseAirtelStatementText(pdfText)
-        : parseStatementText(pdfText);
+      parsed = parseAnyStatementText(pdfText);
     } else if (ext === '.csv') {
-      parsed = parseStatementCsv(req.file.buffer.toString('utf8'));
+      parsed = parseAnyStatementCsv(req.file.buffer.toString('utf8'));
     } else {
-      return res.status(400).json({ error: 'unsupported_type', message: 'Upload the statement as PDF or CSV.' });
+      return res.status(400).json({
+        error: 'unsupported_type',
+        message: 'Upload your M-PESA or Airtel Money statement as PDF or CSV.',
+      });
     }
-    if (!parsed.length) {
-      return res.status(422).json({ error: 'no_transactions', message: 'No transactions found. Is this a supported statement?' });
+
+    if (!Array.isArray(parsed) || !parsed.length) {
+      return res.status(422).json({
+        error: 'no_transactions',
+        message: 'No transactions found. Is this a supported M-PESA or Airtel Money statement?',
+      });
     }
 
     const workspace = customerWorkspace(req);
     const known = new Set(workspace.transactions.map((t) => txFingerprint(t)));
     let added = 0;
+
     for (const t of parsed) {
       const fp = txFingerprint(t);
       if (known.has(fp)) continue;
       known.add(fp);
       const c = categorize(t.details, t.direction, workspace.merchantRules);
-      workspace.transactions.push({ ...t, category: c.category, confidence: c.confidence, merchant: c.merchant, manual: false });
+      workspace.transactions.push({
+        ...t,
+        category: c.category,
+        confidence: c.confidence,
+        merchant: c.merchant,
+        manual: false,
+      });
       added++;
     }
+
     saveWorkspace(req.qorviloCustomer.id, workspace);
     res.json({
       added,
@@ -158,12 +175,12 @@ router.get('/transactions/export', (req, res) => {
       csvEscape(t.details),
     ].join(','));
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="qorvilo-mpesa${month ? `-${month}` : ''}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="qorvilo-statements${month ? `-${month}` : ''}.csv"`);
     return res.send([header, ...rows].join('\n'));
   }
 
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="qorvilo-mpesa${month ? `-${month}` : ''}.json"`);
+  res.setHeader('Content-Disposition', `attachment; filename="qorvilo-statements${month ? `-${month}` : ''}.json"`);
   return res.json({ exportedAt: new Date().toISOString(), month: month || 'all', count: txs.length, transactions: txs });
 });
 
