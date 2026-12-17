@@ -3,6 +3,7 @@
 process.env.QORVILO_DB = require('path').join(require('os').tmpdir(), `qorvilo-test-${Date.now()}.json`);
 const assert = require('assert');
 const { parseStatementText, parseStatementCsv } = require('./parseMpesa');
+const { parseAirtelStatementText } = require('./parseStatement');
 const { categorize, merchantKey } = require('./categorize');
 const analytics = require('./analytics');
 
@@ -47,6 +48,22 @@ assert.deepStrictEqual(two.map((t) => t.direction), ['in', 'out']);
 // 3. CSV
 const csv = parseStatementCsv('Receipt No,Completion Time,Details,Transaction Status,Paid In,Withdrawn,Balance\nCSV0000001,2026-08-01 09:00:00,"Merchant Payment to 5 - NAIVAS, WESTLANDS",Completed,0.00,"1,500.00","8,500.00"');
 assert.strictEqual(csv[0].amount, 1500);
+
+// 3b. Airtel PDF text
+const airtel = parseAirtelStatementText([
+  'AIRTEL MONEY STATEMENT',
+  'H3UBPXWE16R 02-12-26 05:08 PM Bundle purchase for self via Airtel Transaction Successful 20.00 17,341.00',
+  'Money Bundle',
+  '23UOG9K95PB 11-12-26 11:11 PM Received From 000006938 Google Transaction Successful 10.00 16,278.00',
+  'Via D-Local',
+].join('\n'));
+assert.strictEqual(airtel.length, 2);
+assert.strictEqual(airtel[0].amount, 20);
+assert.strictEqual(airtel[0].direction, 'out');
+assert.strictEqual(airtel[0].balance, 17341);
+assert.strictEqual(airtel[1].amount, 10);
+assert.strictEqual(airtel[1].direction, 'in');
+assert.strictEqual(airtel[1].balance, 16278);
 
 // 4. categorising
 const cat = (d, dir = 'out', l = {}) => categorize(d, dir, l).category;

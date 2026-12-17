@@ -59,6 +59,7 @@ function toTime24(ampmStr) {
 
 function cleanDescription(segment) {
   return String(segment || '')
+    .replace(/\b\d{2}-\d{2}-\d{2}\s+\d{1,2}:\d{2}\s*(?:AM|PM)\b/gi, ' ')
     .replace(/\|/g, ' ')
     .replace(/Transaction Successful/gi, ' ')
     .replace(/airtel\s*money|AIRTEL MONEY STATEMENT|INSTANT,\s*SECURE\.\s*BORDERLESS/gi, ' ')
@@ -72,90 +73,58 @@ function cleanDescription(segment) {
 }
 
 function parseAirtelStatementText(rawText) {
-  const text = String(rawText || '');
-  if (!text.trim()) return [];
-
-  // Locate each timestamped Airtel transaction anchor and slice up to the next anchor
-  const anchorRe = /\b(\d{2})-(\d{2})-(\d{2})\s+(\d{1,2}:\d{2}\s*(?:AM|PM))\b/gi;
-  const anchors = [];
-  let match;
-  while ((match = anchorRe.exec(text)) !== null) {
-    anchors.push({
-      index: match.index,
-      end: match.index + match[0].length,
-      dd: match[1],
-      mm: match[2],
-      yy: match[3],
-      ampm: match[4],
-    });
-  }
-
+  const lines = String(rawText || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const rowRe = /^([A-Z0-9]{9,14})\s+(\d{2}-\d{2}-\d{2})\s+(\d{1,2}:\d{2}\s*(?:AM|PM))(?:\s+(.*))?$/i;
   const results = [];
 
-  for (let i = 0; i < anchors.length; i++) {
-    const curr = anchors[i];
-    const nextStart = i + 1 < anchors.length ? anchors[i + 1].index : text.length;
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i].match(rowRe);
+    if (!match) continue;
 
-    const lookBehind = text.slice(Math.max(0, curr.index - 80), curr.index);
-    const sliceWindow = text.slice(curr.index, nextStart);
+    const id = match[1];
+    const date = toIsoDate(match[2].slice(0, 2), match[2].slice(3, 5), match[2].slice(6, 8));
+    const time = toTime24(match[3]);
+    const rowParts = [match[4] || ''];
 
-    // Extract nearby transaction ID if present right before timestamp or at start of slice
-    const idCandidates = [...`${lookBehind} ${sliceWindow}`.matchAll(/\b([A-Z0-9]{9,14})\b/g)]
-      .map((m) => m[1])
-      .filter((id) => !/^(TRANSACTION|SUCCESSFUL|STATEMENT|AIRTELKENYA|BORDERLESS)$/i.test(id));
-
-    const date = toIsoDate(curr.dd, curr.mm, curr.yy);
-    const time = toTime24(curr.ampm);
-    const datetime = `${date}T${time}`;
-
-    const details = cleanDescription(sliceWindow);
-    const amounts = [...sliceWindow.matchAll(MONEY_TOKEN_RE)]
-      .map((m) => parseMoney(m[0]))
-      .filter((v) => v !== null);
-
-    if (!amounts.length) continue;
-
-    // In Airtel rows, trailing numbers typically include Credit/Debit and Balance
-    let credit = null;
-    let debit = null;
-    let balance = null;
-
-    if (amounts.length >= 3) {
-      const [cVal, dVal, bVal] = amounts.slice(-3);
-      balance = bVal;
-      if (cVal > 0 && dVal === 0) credit = cVal;
-      else if (dVal > 0 && cVal === 0) debit = dVal;
-      else if (/^Received Money/i.test(details)) credit = cVal || dVal;
-      else debit = dVal || cVal;
-    } else if (amounts.length === 2) {
-      const [firstAmt, balAmt] = amounts;
-      balance = balAmt;
-      if (/^Received Money/i.test(details)) credit = firstAmt;
-      else debit = firstAmt;
-    } else {
-      if (/^Received Money/i.test(details)) credit = amounts[0];
-      else debit = amounts[0];
+    let j = i + 1;
+    while (j < lines.length && !rowRe.test(lines[j]) && !/^(?:1|www\.airtelkenya\.com|Disclaimer:|For self-service)/i.test(lines[j])) {
+      rowParts.push(lines[j]);
+      j++;
     }
 
-    const amount = credit != null ? credit : debit;
-    const direction = credit != null ? 'in' : 'out';
-    if (amount == null || amount <= 0) continue;
+    const rowText = rowParts.join(' ').replace(/\s+/g, ' ').trim();
+    const successfulIndex = rowText.search(/Transaction Successful/i);
+    if (successfulIndex < 0) continue;
 
-    const txId = idCandidates[0] || `AIRTEL-${results.length + 1}-${date}`;
+    const description = cleanDescription(rowText.slice(0, successfulIndex));
+    const tail = rowText.slice(successfulIndex).replace(/Transaction Successful/i, '').trim();
+    const amounts = [...tail.matchAll(/-?\d[\d,.]*\.\d{2}/g)]
+      .map((m) => parseMoney(m[0]))
+      .filter((value) => value !== null);
+
+    if (amounts.length < 1) continue;
+
+    const balance = amounts.length >= 2 ? amounts[amounts.length - 1] : null;
+    const transactionAmount = amounts.length >= 2 ? amounts[0] : amounts[0];
+    const isCredit = /\bReceived\b|Received\s+from|Received\s+From/i.test(description);
+    const credit = isCredit ? transactionAmount : null;
+    const debit = isCredit ? null : transactionAmount;
 
     results.push({
-      id: txId,
+      id,
       date,
       time,
-      datetime,
-      details: details || 'Airtel Money Transaction',
-      amount,
-      direction,
+      datetime: `${date}T${time}`,
+      details: description || 'Airtel Money Transaction',
+      amount: transactionAmount,
+      direction: isCredit ? 'in' : 'out',
       credit,
       debit,
       balance,
       source: 'airtel-money',
     });
+
+    i = j - 1;
   }
 
   return results;
