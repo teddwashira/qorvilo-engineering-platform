@@ -2,7 +2,7 @@
 // Run: node statements/test-statements.js   (uses synthetic data, no real statement needed)
 process.env.QORVILO_DB = require('path').join(require('os').tmpdir(), `qorvilo-test-${Date.now()}.json`);
 const assert = require('assert');
-const { parseStatementText, parseStatementCsv } = require('./parseMpesa');
+const { parseStatementText, parseStatementCsv, txFingerprint } = require('./parseMpesa');
 const { parseAirtelStatementText } = require('./parseStatement');
 const { categorize, merchantKey } = require('./categorize');
 const analytics = require('./analytics');
@@ -47,6 +47,11 @@ assert.deepStrictEqual(two.map((t) => t.direction), ['in', 'out']);
 const signedDebit = parseStatementText('QX00000003 2026-08-03 09:00:00 Transaction Completed -7,800.00 3,016.56');
 assert.strictEqual(signedDebit[0].direction, 'out', 'explicitly negative amount is a debit');
 assert.strictEqual(signedDebit[0].amount, 7800);
+assert.strictEqual(
+  txFingerprint({ ...signedDebit[0], id: `${signedDebit[0].id}~qorvilo-abcdef123456` }),
+  txFingerprint(signedDebit[0]),
+  'generated storage ID suffixes preserve duplicate detection'
+);
 
 // 3. CSV
 const csv = parseStatementCsv('Receipt No,Completion Time,Details,Transaction Status,Paid In,Withdrawn,Balance\nCSV0000001,2026-08-01 09:00:00,"Merchant Payment to 5 - NAIVAS, WESTLANDS",Completed,0.00,"1,500.00","8,500.00"');

@@ -9,7 +9,8 @@ const num = (s) => parseFloat(String(s).replace(/,/g, ''));
 const IN_WORDS = /funds received|received from|business payment from|salary|deposit of funds|promotion|overdraft of credit|reversal|withdraw from|loan disbursement/i;
 
 function txFingerprint(t) {
-  return `${t.id}|${t.datetime || `${t.date}T${t.time || '00:00:00'}`}|${Number(t.amount)}|${t.direction || ''}`;
+  const id = String(t.id).replace(/~qorvilo-[a-f0-9]{12}(?:-\d+)?$/i, '');
+  return `${id}|${t.datetime || `${t.date}T${t.time || '00:00:00'}`}|${Number(t.amount)}|${t.direction || ''}`;
 }
 
 function buildTx(receipt, date, time, details, status, nums) {

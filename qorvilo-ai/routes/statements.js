@@ -3,6 +3,7 @@
 const express = require('express');
 const multer = require('multer');
 const path = require('path');
+const crypto = require('crypto');
 const { db, getWorkspace } = require('../db');
 const { categorize, CATEGORIES } = require('../statements/categorize');
 const {
@@ -98,15 +99,27 @@ router.post('/statements/upload', upload.single('file'), async (req, res) => {
 
     const workspace = customerWorkspace(req);
     const known = new Set(workspace.transactions.map((t) => txFingerprint(t)));
+    const usedIds = new Set(workspace.transactions.map((t) => String(t.id)));
     let added = 0;
 
     for (const t of parsed) {
       const fp = txFingerprint(t);
       if (known.has(fp)) continue;
       known.add(fp);
+      let id = String(t.id);
+      if (usedIds.has(id)) {
+        const suffix = crypto.createHash('sha256').update(fp).digest('hex').slice(0, 12);
+        id = `${id}~qorvilo-${suffix}`;
+        let collision = 1;
+        while (usedIds.has(id)) {
+          id = `${String(t.id)}~qorvilo-${suffix}-${collision++}`;
+        }
+      }
+      usedIds.add(id);
       const c = categorize(t.details, t.direction, workspace.merchantRules);
       workspace.transactions.push({
         ...t,
+        id,
         category: c.category,
         confidence: c.confidence,
         merchant: c.merchant,
