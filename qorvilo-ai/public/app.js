@@ -801,8 +801,15 @@ if (editingId) {
 function renderChart() {
   const chartBars = document.getElementById("chart-bars");
   const periodSelect = document.getElementById("period-select");
+  const emptyState = document.getElementById("chart-empty-state");
+  const tooltip = document.getElementById("chart-tooltip");
 
   if (!chartBars) return;
+
+  if (periodSelect && !periodSelect.dataset.chartListenerAdded) {
+    periodSelect.addEventListener("change", renderChart);
+    periodSelect.dataset.chartListenerAdded = "true";
+  }
 
   const numberOfMonths = periodSelect
     ? Number(periodSelect.value) || 6
@@ -863,14 +870,49 @@ function renderChart() {
       Math.max(item.income, item.expenses)
     )
   );
+  const hasActivity = monthlyData.some(item => item.income > 0 || item.expenses > 0);
 
   // Remove previously generated bars
   chartBars.innerHTML = "";
+  if (emptyState) emptyState.hidden = hasActivity;
+  if (tooltip) tooltip.hidden = true;
 
   // Generate each month independently
   monthlyData.forEach(item => {
     const group = document.createElement("div");
     group.className = "bar-group";
+    group.tabIndex = 0;
+    group.setAttribute("role", "img");
+
+    const tooltipText =
+      `${item.label} — Income ${formatMoney(item.income)} · ` +
+      `Expenses ${formatMoney(item.expenses)} · ` +
+      `Net ${formatMoney(item.income - item.expenses)}`;
+    group.setAttribute("aria-label", tooltipText);
+    if (tooltip) group.setAttribute("aria-describedby", tooltip.id);
+
+    const showTooltip = () => {
+      if (!tooltip) return;
+
+      tooltip.textContent = tooltipText;
+      tooltip.hidden = false;
+
+      const chartBounds = chartBars.parentElement.getBoundingClientRect();
+      const groupBounds = group.getBoundingClientRect();
+      const center = groupBounds.left - chartBounds.left + groupBounds.width / 2;
+      const horizontalPadding = Math.min(115, chartBounds.width / 2);
+      tooltip.style.left =
+        `${Math.max(horizontalPadding, Math.min(chartBounds.width - horizontalPadding, center))}px`;
+    };
+
+    group.addEventListener("pointerenter", showTooltip);
+    group.addEventListener("pointerleave", () => {
+      if (tooltip && !group.matches(":focus")) tooltip.hidden = true;
+    });
+    group.addEventListener("focus", showTooltip);
+    group.addEventListener("blur", () => {
+      if (tooltip && !group.matches(":hover")) tooltip.hidden = true;
+    });
 
     const incomeBar = document.createElement("div");
     incomeBar.className = "bar income-bar";
@@ -896,6 +938,23 @@ function renderChart() {
     chartBars.appendChild(group);
   });
 
+  window.qorviloChartState = {
+    data: monthlyData,
+    period: numberOfMonths
+  };
+  window.dispatchEvent(
+    new CustomEvent("qorvilo:chart-data", {
+      detail: window.qorviloChartState
+    })
+  );
+
+  if (chartBars.parentElement) {
+    chartBars.parentElement.setAttribute(
+      "aria-label",
+      `Income and expenses for the last ${numberOfMonths} months`
+    );
+  }
+
   console.table(monthlyData);
 }
 
@@ -904,6 +963,7 @@ function renderChart() {
 // 8. DARK AND LIGHT MODE
 
 function applyTheme(theme) {
+  document.documentElement.classList.toggle("dark", theme !== "light");
   document.body.classList.toggle(
     "light-theme",
     theme === "light"
@@ -3750,7 +3810,7 @@ marker.on("click", () => {
     applyLayoutMode(current === "vertical" ? "horizontal" : "vertical");
   });
 
-  let savedMode = "vertical";
+  let savedMode = "horizontal";
   try {
     const m = localStorage.getItem(MODE_KEY);
     if (m === "horizontal" || m === "vertical") savedMode = m;
@@ -4477,7 +4537,11 @@ marker.on("click", () => {
       const show = PANEL_MAP[target].includes(id);
       el.hidden = !show;
       el.classList.toggle("active", show);
-      el.style.setProperty("display", show ? "block" : "none", "important");
+      if (show) {
+        el.style.removeProperty("display");
+      } else {
+        el.style.setProperty("display", "none", "important");
+      }
     });
 
     if (target === "budgeting" && typeof window.qorviloSyncBudget === "function") {

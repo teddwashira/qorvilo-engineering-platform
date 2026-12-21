@@ -3,7 +3,7 @@
     name: qorvilo-ai
     runtime: node
     plan: free
-    buildCommand: npm ci
+    buildCommand: npm ci && npm run build:charts
     startCommand: node server.js
     healthCheckPath: /api/health
     envVars:

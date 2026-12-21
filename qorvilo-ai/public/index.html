@@ -7,6 +7,7 @@
   <title>QORVILO AI | Financial Dashboard</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="finance.css">
+  <link rel="stylesheet" href="evil-chart/evil-chart.css">
 
 <link
   rel="stylesheet"
@@ -34,7 +35,7 @@
 
       <header class="topbar">
         <div>
-          <p class="breadcrumb">Workspace / Overview</p>
+          <p class="breadcrumb">QORVILO <span>/</span> WORKSPACE</p>
           <h1>Financial Overview</h1>
         </div>
 
@@ -46,8 +47,9 @@
 
       <section class="welcome-section">
         <div>
-          <h2>Welcome to QORVILO.</h2>
-          <p>Your money. Your intelligence. Your control.</p>
+          <span class="welcome-eyebrow">YOUR MONEY, AT A GLANCE</span>
+          <h2>Make every move count.</h2>
+          <p>A clearer view of your money starts here.</p>
         </div>
 
         <button class="primary-button" id="add-transaction">
@@ -114,9 +116,9 @@
               <p>Income versus expenses</p>
             </div>
 
-            <select id="period-select">
-              <option>Last 6 months</option>
-              <option>Last 12 months</option>
+            <select id="period-select" aria-label="Chart time period">
+              <option value="6">Last 6 months</option>
+              <option value="12">Last 12 months</option>
             </select>
           </div>
 
@@ -125,50 +127,48 @@
             <span><i class="expense-dot"></i> Expenses</span>
           </div>
 
-          
-
-             
-<div class="chart">
-  <div class="chart-bars" id="chart-bars">
-
-    <div class="bar-group">
-      <div class="bar income-bar" style="height:80%"></div>
-      <div class="bar expense-bar" style="height:45%"></div>
-      <small>Jan</small>
-    </div>
-
-    <div class="bar-group">
-      <div class="bar income-bar" style="height:65%"></div>
-      <div class="bar expense-bar" style="height:55%"></div>
-      <small>Feb</small>
-    </div>
-
-    <div class="bar-group">
-      <div class="bar income-bar" style="height:90%"></div>
-      <div class="bar expense-bar" style="height:50%"></div>
-      <small>Mar</small>
-    </div>
-
-    <div class="bar-group">
-      <div class="bar income-bar" style="height:70%"></div>
-      <div class="bar expense-bar" style="height:40%"></div>
-      <small>Apr</small>
-    </div>
-
-    <div class="bar-group">
-      <div class="bar income-bar" style="height:95%"></div>
-      <div class="bar expense-bar" style="height:60%"></div>
-      <small>May</small>
-    </div>
-
-    <div class="bar-group">
-      <div class="bar income-bar" style="height:85%"></div>
-      <div class="bar expense-bar" style="height:45%"></div>
-      <small>Jun</small>
-    </div>
-
-  </div>
-</div>
+          <div class="chart" role="group">
+            <div id="evil-chart-root" class="evil-chart-root"></div>
+            <div class="chart-fallback">
+              <div class="chart-bars" id="chart-bars">
+                <div class="bar-group">
+                  <div class="bar income-bar" style="height:80%"></div>
+                  <div class="bar expense-bar" style="height:45%"></div>
+                  <small>Jan</small>
+                </div>
+                <div class="bar-group">
+                  <div class="bar income-bar" style="height:65%"></div>
+                  <div class="bar expense-bar" style="height:55%"></div>
+                  <small>Feb</small>
+                </div>
+                <div class="bar-group">
+                  <div class="bar income-bar" style="height:90%"></div>
+                  <div class="bar expense-bar" style="height:50%"></div>
+                  <small>Mar</small>
+                </div>
+                <div class="bar-group">
+                  <div class="bar income-bar" style="height:70%"></div>
+                  <div class="bar expense-bar" style="height:40%"></div>
+                  <small>Apr</small>
+                </div>
+                <div class="bar-group">
+                  <div class="bar income-bar" style="height:95%"></div>
+                  <div class="bar expense-bar" style="height:60%"></div>
+                  <small>May</small>
+                </div>
+                <div class="bar-group">
+                  <div class="bar income-bar" style="height:85%"></div>
+                  <div class="bar expense-bar" style="height:45%"></div>
+                  <small>Jun</small>
+                </div>
+              </div>
+              <div class="chart-empty-state" id="chart-empty-state" hidden>
+                <strong>No activity in this period</strong>
+                <span>Add transactions to see your monthly cash flow.</span>
+              </div>
+              <div class="chart-tooltip" id="chart-tooltip" role="tooltip" hidden></div>
+            </div>
+          </div>
 </article>
 
 
@@ -798,6 +798,7 @@
 </div>
 </main>
 </div>
+<script type="module" src="evil-chart/evil-chart.mjs"></script>
 <script src="finance.js" defer></script>
 <section class="panel tab-panel" id="tab-accounts" data-tab-panel="accounts" hidden>
   <div class="panel-header">

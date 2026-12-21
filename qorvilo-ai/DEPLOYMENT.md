@@ -3,7 +3,8 @@
 The repository-root `render.yaml` creates a free Node web service rooted at
 `qorvilo-ai`. The app uses `better-sqlite3`; Render sets `QORVILO_SQLITE` to
 `/tmp/qorvilo.sqlite`, a writable location on the service's temporary
-filesystem. No paid persistent disk is required.
+filesystem. The deployment build also compiles the isolated EvilCharts chart
+widget into `public/evil-chart`. No paid persistent disk is required.
 
 ## Deploy
 
@@ -22,6 +23,8 @@ filesystem. No paid persistent disk is required.
 SQLite is initialized automatically when the server starts. The database is
 created at `QORVILO_SQLITE`; locally, the default is
 `qorvilo-ai/data/qorvilo.sqlite`, which can be overridden in `.env`.
+For local runs, build the chart assets with `npm run build:charts` from
+`qorvilo-ai` before starting `node server.js`.
 
 Render Free does not provide a persistent disk. Its filesystem, including
 `/tmp`, is temporary, so account and transaction data can disappear after a

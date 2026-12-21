@@ -1,4 +1,5 @@
 ﻿node_modules/
+public/evil-chart/
 .env
 .env.*
 !.env.example
