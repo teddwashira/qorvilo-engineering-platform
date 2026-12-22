@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test tests/*.test.js && node statements/test-statements.js",
     "validate:render": "node scripts/validate-render-yaml.js",
     "build:charts": "vite build",
     "build:motion": "vite build --config vite.motion.config.mjs",

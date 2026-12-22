@@ -4729,32 +4729,6 @@ function selectTab(tab) {
     }
   }
 
-  // Expose helper to push M-Pesa CSV text to SQLite when signed in
-  window.qorviloSyncMpesaCsvToBackend = async function qorviloSyncMpesaCsvToBackend(csvText) {
-    if (!isHttp || !csvText) return null;
-    const out = await api("/api/import/mpesa", {
-      method: "POST",
-      body: JSON.stringify({ csvText })
-    });
-    applyWorkspaceToUi(out.customer || null, out.workspace, out.dashboardTransactions);
-    return out;
-  };
-
-  // Automatically sync any <input type="file" accept=".csv"> uploads when signed in
-  document.addEventListener("change", (e) => {
-    const input = e.target;
-    if (!input || input.type !== "file" || !input.files || !input.files[0]) return;
-    const file = input.files[0];
-    if (!/\.csv$/i.test(file.name)) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        await window.qorviloSyncMpesaCsvToBackend(String(reader.result || ""));
-      } catch (_) {}
-    };
-    reader.readAsText(file);
-  });
-
   const loginForm = document.getElementById("qorvilo-api-login-form");
   if (loginForm) {
     loginForm.addEventListener("submit", async (e) => {

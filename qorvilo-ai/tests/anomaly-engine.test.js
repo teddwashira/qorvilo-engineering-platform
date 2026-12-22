@@ -28,7 +28,8 @@ if (start === -1 || end === -1) {
 const functionCode = appCode.slice(start, end);
 
 const context = {
-  formatMoney: amount => `Ksh ${amount}`
+  formatMoney: amount => `Ksh ${amount}`,
+  anomalyFeedback: {}
 };
 
 vm.createContext(context);

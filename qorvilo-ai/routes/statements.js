@@ -5,17 +5,25 @@ const multer = require('multer');
 const path = require('path');
 const crypto = require('crypto');
 const { db, getWorkspace } = require('../db');
-const { categorize, CATEGORIES } = require('../statements/categorize');
+const {
+  CATEGORIES,
+} = require('../statements/categorize');
 const {
   parseAnyStatementText,
   parseAnyStatementCsv,
-  txFingerprint,
+  isAirtelStatementText,
 } = require('../statements/parseStatement');
-const { extractPdfText } = require('../statements/pdfText');
+const { parseStatementPagesDetailed } = require('../statements/parseMpesa');
+const { extractPdfDocument } = require('../statements/pdfText');
 const analytics = require('../statements/analytics');
 
 const router = express.Router();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+const IMPORT_TTL_MS = 24 * 60 * 60 * 1000;
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_UPLOAD_BYTES },
+});
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const monthParam = (q) => (MONTH.test(q) ? q : analytics.currentMonth());
 
@@ -71,77 +79,437 @@ function customerWorkspace(req) {
   return getWorkspace(req.qorviloCustomer.id);
 }
 
-// Upload an M-PESA or Airtel Money statement (PDF or CSV). Body: multipart file, password (optional)
-router.post('/statements/upload', upload.single('file'), async (req, res) => {
+function safeError(code, status, message) {
+  const error = new Error(code);
+  error.code = code;
+  error.status = status;
+  error.publicMessage = message;
+  return error;
+}
+
+function isValidDate(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === date;
+}
+
+function normalizeExtractionRow(transaction, index, source) {
+  const amount = Number(transaction.amount);
+  const amountMinor = Math.round(amount * 100);
+  const date = String(transaction.date || '');
+  const originalDescription = String(
+    transaction.originalDescription ?? transaction.details ?? ''
+  );
+  const normalizedDescription = String(
+    transaction.normalizedDescription ??
+      transaction.details ??
+      originalDescription.replace(/\s+/g, ' ').trim()
+  );
+  const direction = ['in', 'out'].includes(transaction.direction)
+    ? transaction.direction
+    : null;
+
+  const reference = String(
+    transaction.transactionReference ?? transaction.id ?? ''
+  ).trim();
+
+  const pageNumber = Number(transaction.pageNumber);
+
+  if (
+    !isValidDate(date) ||
+    !Number.isSafeInteger(amountMinor) ||
+    amountMinor <= 0 ||
+    !originalDescription.trim()
+  ) {
+    return null;
+  }
+
+  const row = {
+    rowNumber: index + 1,
+    originalDescription,
+    normalizedDescription,
+    date,
+    amount: amountMinor / 100,
+    amountMinor,
+    direction,
+    transactionReference: reference || null,
+    statementStatus: transaction.status || null,
+    extractionSource: {
+      format: source,
+      pageNumber: Number.isInteger(pageNumber) && pageNumber > 0
+        ? pageNumber
+        : null,
+    },
+  };
+  return row;
+}
+
+function cleanupExpiredImports(now = Date.now()) {
+  db.prepare('DELETE FROM mpesa_imports WHERE expires_at <= ?').run(now);
+}
+
+cleanupExpiredImports();
+const importCleanupTimer = setInterval(cleanupExpiredImports, 60 * 60 * 1000);
+importCleanupTimer.unref();
+
+function stagedStatement(customerId, importId) {
+  const imported = db.prepare(`
+    SELECT id, source, status, expires_at, transaction_count, rejected_count, ignored_count
+    FROM mpesa_imports
+    WHERE id = ? AND customer_id = ?
+  `).get(importId, customerId);
+
+  if (!imported) return null;
+
+  const now = Date.now();
+  if (imported.expires_at <= now) {
+    cleanupExpiredImports(now);
+    return null;
+  }
+
+  const rows = db.prepare(`
+    SELECT staged.row_index, staged.transaction_json
+    FROM mpesa_import_rows AS staged
+    JOIN mpesa_imports AS imported
+      ON imported.id = staged.import_id
+    WHERE imported.id = ? AND imported.customer_id = ?
+    ORDER BY staged.row_index
+  `).all(imported.id, customerId);
+
+  const transactions = rows.map((row) => ({
+    id: row.row_index,
+    ...JSON.parse(row.transaction_json),
+  }));
+
+  return {
+    importId: imported.id,
+    source: imported.source,
+    status: imported.status,
+    transactionCount: imported.transaction_count,
+    rejectedCount: imported.rejected_count,
+    ignoredCount: imported.ignored_count,
+    expiresAt: new Date(imported.expires_at).toISOString(),
+    transactions,
+  };
+}
+
+function createExtraction(customerId, source, parsed, report = {}) {
+  const rejectedCount = Math.max(0, Number(report.rejectedRecords) || 0);
+  const ignoredCount = Math.max(0, Number(report.ignoredRecords) || 0);
+  const transactions = [];
+  let invalidNormalizedRows = 0;
+
+  parsed.forEach((transaction, index) => {
+    const row = normalizeExtractionRow(transaction, index, source);
+    if (row) transactions.push(row);
+    else invalidNormalizedRows++;
+  });
+
+  const totalRejected = rejectedCount + invalidNormalizedRows;
+  const duplicateCount = Math.max(0, Number(report.duplicateRecords) || 0);
+  const warnings = [];
+  if (totalRejected) {
+    warnings.push({ code: 'malformed_records', count: totalRejected });
+  }
+  if (ignoredCount) {
+    warnings.push({ code: 'non_completed_records', count: ignoredCount });
+  }
+  if (duplicateCount) {
+    warnings.push({ code: 'duplicate_rows_in_statement', count: duplicateCount });
+  }
+
+  let status = 'extracted';
+  if (!transactions.length) {
+    status = totalRejected
+      ? 'malformed_records'
+      : ignoredCount
+        ? 'no_completed_transactions'
+        : 'empty_statement';
+  }
+
+  if (!transactions.length) {
+    return {
+      importId: null,
+      status,
+      source,
+      transactionCount: 0,
+      totalMoneyIn: 0,
+      totalMoneyOut: 0,
+      rejectedCount: totalRejected,
+      ignoredCount,
+      duplicateCount,
+      warnings,
+      transactions,
+      expiresAt: null,
+    };
+  }
+
+  const now = Date.now();
+  const importId = crypto.randomBytes(16).toString('hex');
+  const expiresAt = now + IMPORT_TTL_MS;
+  const insertImport = db.prepare(`
+    INSERT INTO mpesa_imports
+      (id, customer_id, source, status, created_at, expires_at, transaction_count, rejected_count, ignored_count)
+    VALUES (?, ?, ?, 'extracted', ?, ?, ?, ?, ?)
+  `);
+  const insertRow = db.prepare(`
+    INSERT INTO mpesa_import_rows
+      (import_id, row_index, transaction_json)
+    VALUES (?, ?, ?)
+  `);
+
+  const saveExtraction = db.transaction(() => {
+    cleanupExpiredImports(now);
+    insertImport.run(
+      importId,
+      customerId,
+      source,
+      now,
+      expiresAt,
+      transactions.length,
+      totalRejected,
+      ignoredCount
+    );
+    transactions.forEach((transaction, index) => {
+      insertRow.run(
+        importId,
+        index,
+        JSON.stringify(transaction)
+      );
+    });
+  });
+  saveExtraction();
+
+  const totalMoneyIn = transactions.reduce(
+    (total, transaction) =>
+      total + (transaction.direction === 'in' ? transaction.amount : 0),
+    0
+  );
+  const totalMoneyOut = transactions.reduce(
+    (total, transaction) =>
+      total + (transaction.direction === 'out' ? transaction.amount : 0),
+    0
+  );
+
+  return {
+    importId,
+    status: 'extracted',
+    source,
+    transactionCount: transactions.length,
+    totalMoneyIn,
+    totalMoneyOut,
+    rejectedCount: totalRejected,
+    ignoredCount,
+    duplicateCount,
+    warnings,
+    transactions,
+    expiresAt: new Date(expiresAt).toISOString(),
+  };
+}
+
+function receiveStatementUpload(req, res, next) {
+  upload.single('file')(req, res, (error) => {
+    if (!error) return next();
+    if (error instanceof multer.MulterError) {
+      const tooLarge = error.code === 'LIMIT_FILE_SIZE';
+      return res.status(tooLarge ? 413 : 400).json({
+        error: tooLarge ? 'file_too_large' : 'invalid_upload',
+        message: tooLarge
+          ? 'The file exceeds the 15 MB upload limit.'
+          : 'Upload one statement file at a time.',
+      });
+    }
+    return next(error);
+  });
+}
+
+function validatePdfUpload(file) {
+  const extension = path.extname(String(file.originalname || '')).toLowerCase();
+  const mimeType = String(file.mimetype || '').toLowerCase();
+  if (
+    extension !== '.pdf' ||
+    !['application/pdf', 'application/x-pdf'].includes(mimeType)
+  ) {
+    throw safeError(
+      'unsupported_media_type',
+      415,
+      'The selected file must be a PDF with a PDF media type.'
+    );
+  }
+
+  if (!Buffer.isBuffer(file.buffer) || file.buffer.length === 0) {
+    throw safeError('invalid_pdf', 422, 'The PDF is empty or malformed.');
+  }
+
+  const signature = Buffer.from('%PDF-');
+  const header = file.buffer.subarray(0, Math.min(file.buffer.length, 1024));
+  if (!header.includes(signature)) {
+    throw safeError(
+      'invalid_file_signature',
+      415,
+      'The file contents do not have a valid PDF signature.'
+    );
+  }
+}
+
+function validateCsvUpload(file) {
+  const extension = path.extname(String(file.originalname || '')).toLowerCase();
+  const mimeType = String(file.mimetype || '').toLowerCase();
+  if (
+    extension !== '.csv' ||
+    !['text/csv', 'application/csv', 'application/vnd.ms-excel'].includes(mimeType)
+  ) {
+    throw safeError(
+      'unsupported_media_type',
+      415,
+      'Upload a CSV file with a CSV media type.'
+    );
+  }
+}
+
+function publicUploadError(error) {
+  if (error && error.code === 'password_required') {
+    return {
+      status: 401,
+      error: 'password_required',
+      message: 'This PDF is password protected. Enter its password and retry.',
+    };
+  }
+  if (error && error.code === 'wrong_password') {
+    return {
+      status: 401,
+      error: 'wrong_password',
+      message: 'The PDF password is incorrect.',
+    };
+  }
+  if (error && error.code === 'invalid_pdf') {
+    return {
+      status: 422,
+      error: 'invalid_pdf',
+      message: 'The PDF is malformed or cannot be read.',
+    };
+  }
+  if (error && error.code && error.publicMessage) {
+    return {
+      status: error.status,
+      error: error.code,
+      message: error.publicMessage,
+    };
+  }
+  return {
+    status: 500,
+    error: 'extraction_failed',
+    message: 'The statement could not be processed.',
+  };
+}
+
+function sendSafeUploadError(res, error) {
+  const result = publicUploadError(error);
+  return res.status(result.status).json({
+    error: result.error,
+    message: result.message,
+  });
+}
+
+function stageForCustomer(customerId, parsed, source, report) {
+  return createExtraction(customerId, source, parsed, report);
+}
+
+// Extract and stage statement rows only; transaction records remain unchanged.
+router.post('/statements/upload', receiveStatementUpload, async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'no_file' });
     const ext = path.extname(req.file.originalname).toLowerCase();
     let parsed;
+    let source;
+    let report;
 
     if (ext === '.pdf') {
-      const pdfText = await extractPdfText(req.file.buffer, req.body.password);
-      parsed = parseAnyStatementText(pdfText);
-    } else if (ext === '.csv') {
-      parsed = parseAnyStatementCsv(req.file.buffer.toString('utf8'));
-    } else {
-      return res.status(400).json({
-        error: 'unsupported_type',
-        message: 'Upload your M-PESA or Airtel Money statement as PDF or CSV.',
-      });
-    }
-
-    if (!Array.isArray(parsed) || !parsed.length) {
-      return res.status(422).json({
-        error: 'no_transactions',
-        message: 'No transactions found. Is this a supported M-PESA or Airtel Money statement?',
-      });
-    }
-
-    const workspace = customerWorkspace(req);
-    const known = new Set(workspace.transactions.map((t) => txFingerprint(t)));
-    const usedIds = new Set(workspace.transactions.map((t) => String(t.id)));
-    let added = 0;
-
-    for (const t of parsed) {
-      const fp = txFingerprint(t);
-      if (known.has(fp)) continue;
-      known.add(fp);
-      let id = String(t.id);
-      if (usedIds.has(id)) {
-        const suffix = crypto.createHash('sha256').update(fp).digest('hex').slice(0, 12);
-        id = `${id}~qorvilo-${suffix}`;
-        let collision = 1;
-        while (usedIds.has(id)) {
-          id = `${String(t.id)}~qorvilo-${suffix}-${collision++}`;
-        }
+      validatePdfUpload(req.file);
+      const document = await extractPdfDocument(req.file.buffer, req.body.password);
+      if (!document.pageCount) {
+        return res.status(422).json({
+          error: 'empty_pdf',
+          message: 'The PDF contains no pages.',
+        });
       }
-      usedIds.add(id);
-      const c = categorize(t.details, t.direction, workspace.merchantRules);
-      workspace.transactions.push({
-        ...t,
-        id,
-        category: c.category,
-        confidence: c.confidence,
-        merchant: c.merchant,
-        manual: false,
-      });
-      added++;
+      if (!document.hasExtractableText) {
+        return res.status(422).json({
+          error: 'scanned_pdf_unsupported',
+          message: 'No selectable text was found. Scanned or image-only PDFs are not supported yet.',
+        });
+      }
+
+      if (isAirtelStatementText(document.text)) {
+        parsed = parseAnyStatementText(document.text);
+        report = { recordsFound: parsed.length };
+      } else {
+        const result = parseStatementPagesDetailed(document.pages);
+        parsed = result.transactions;
+        report = result;
+      }
+      source = 'pdf-text';
+    } else if (ext === '.csv') {
+      validateCsvUpload(req.file);
+      parsed = parseAnyStatementCsv(req.file.buffer.toString('utf8'));
+      report = { recordsFound: parsed.length };
+      source = 'csv-text';
+    } else {
+      throw safeError(
+        'unsupported_media_type',
+        415,
+        'Upload an M-PESA or Airtel Money statement as a PDF or CSV.'
+      );
     }
 
-    saveWorkspace(req.qorviloCustomer.id, workspace);
-    res.json({
-      added,
-      duplicates: parsed.length - added,
-      total: workspace.transactions.length,
-      from: parsed[0].date,
-      to: parsed[parsed.length - 1].date,
-      needsReview: workspace.transactions.filter((t) => t.confidence === 'low').length,
-    });
-  } catch (e) {
-    if (e.status === 401) return res.status(401).json({ error: e.code });
-    console.error('statement upload failed:', e);
-    res.status(500).json({ error: 'parse_failed', message: 'Could not read that file.' });
+    if (!Array.isArray(parsed)) {
+      parsed = [];
+    }
+    return res.json(stageForCustomer(
+      req.qorviloCustomer.id,
+      parsed,
+      source,
+      report
+    ));
+  } catch (error) {
+    return sendSafeUploadError(res, error);
+  } finally {
+    if (req.file && Buffer.isBuffer(req.file.buffer)) {
+      req.file.buffer.fill(0);
+    }
+    if (req.body) req.body.password = '';
   }
+});
+
+router.post('/import/mpesa', (req, res) => {
+  const csvText = req.body && req.body.csvText;
+  if (typeof csvText !== 'string' || !csvText.trim()) {
+    return res.status(400).json({
+      error: 'invalid_csv',
+      message: 'Provide statement CSV text to extract.',
+    });
+  }
+
+  const parsed = parseAnyStatementCsv(csvText);
+  const extraction = stageForCustomer(
+    req.qorviloCustomer.id,
+    parsed,
+    'csv-text',
+    { recordsFound: parsed.length }
+  );
+  return res.json(extraction);
+});
+
+router.get('/mpesa/import/:id', (req, res) => {
+  const statement = stagedStatement(req.qorviloCustomer.id, req.params.id);
+  if (!statement) {
+    return res.status(404).json({
+      error: 'import_not_found',
+      message: 'This statement extraction was not found.',
+    });
+  }
+  return res.json(statement);
 });
 
 // Clear imported statement transactions (optional ?resetRules=1 to also clear learned merchant rules)

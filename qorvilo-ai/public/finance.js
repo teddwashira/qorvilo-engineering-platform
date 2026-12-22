@@ -133,6 +133,7 @@
       <input type="password" id="fin-pass" placeholder="PDF password (usually sent by SMS)" autocomplete="off">
       <input type="file" id="fin-file" accept=".pdf,.csv" multiple hidden>
       <div id="fin-upload-msg" class="fin-muted" role="status"></div>
+      <div id="fin-extract-preview" aria-live="polite"></div>
     </div>
     <div class="fin-actions">
       <a class="fin-link-btn" href="/api/transactions/export?month=${encodeURIComponent(state.month)}&format=csv" download>Export CSV (${esc(state.month)})</a>
@@ -146,24 +147,78 @@
     const file = body.querySelector('#fin-file');
     const pass = body.querySelector('#fin-pass');
     const msg = body.querySelector('#fin-upload-msg');
+    const preview = body.querySelector('#fin-extract-preview');
     const clearBtn = body.querySelector('#fin-clear-statements');
     let pending = null;
+
+    function renderExtractionPreview(extraction) {
+      preview.replaceChildren();
+      const section = document.createElement('section');
+      const heading = document.createElement('h3');
+      heading.textContent = extraction.importId
+        ? `Extracted statement (${extraction.transactionCount} transactions)`
+        : 'Statement extraction';
+      const instructions = document.createElement('p');
+      instructions.className = 'fin-muted';
+      instructions.textContent = 'This is a read-only preview. No transactions have been added to your dashboard.';
+      section.append(heading, instructions);
+
+      if (extraction.status !== 'extracted' || !Array.isArray(extraction.transactions)) {
+        const status = document.createElement('p');
+        status.className = 'fin-muted';
+        status.textContent = `No transactions extracted (${extraction.status}).`;
+        section.appendChild(status);
+        preview.appendChild(section);
+        return;
+      }
+      const table = document.createElement('table');
+      table.className = 'fin-table';
+      const bodyRows = document.createElement('tbody');
+      extraction.transactions.forEach((transaction) => {
+        const row = document.createElement('tr');
+        const description = transaction.originalDescription || transaction.normalizedDescription || '';
+        const source = transaction.extractionSource?.pageNumber
+          ? `Page ${transaction.extractionSource.pageNumber}`
+          : '';
+        [
+          transaction.date || '',
+          description,
+          `${transaction.direction || 'Direction not detected'} · KES ${Number(transaction.amount).toLocaleString('en-KE', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}`,
+          transaction.transactionReference || '',
+          source,
+        ].forEach((value) => {
+          const cell = document.createElement('td');
+          cell.textContent = value;
+          row.appendChild(cell);
+        });
+        bodyRows.appendChild(row);
+      });
+      table.appendChild(bodyRows);
+      section.appendChild(table);
+      preview.appendChild(section);
+    }
 
     async function sendOne(f) {
       pending = f;
       msg.className = 'fin-muted';
-      msg.textContent = `Reading ${f.name}…`;
+      msg.textContent = 'Extracting statement text…';
       const fd = new FormData();
       fd.append('file', f);
       fd.append('password', pass.value);
       try {
         const r = await api('/api/statements/upload', { method: 'POST', body: fd });
-        if (typeof r.to === 'string' && /^\d{4}-\d{2}/.test(r.to)) {
-          state.month = r.to.slice(0, 7);
-          monthInput.value = state.month;
-        }
         msg.className = 'fin-muted';
-        msg.textContent = `Added ${r.added} transactions (${r.duplicates} already saved). ${r.needsReview ? r.needsReview + ' need a category check.' : ''}`;
+        if (r.importId) {
+          const statement = await api(`/api/mpesa/import/${encodeURIComponent(r.importId)}`);
+          msg.textContent = 'Statement extracted. Nothing has been imported.';
+          renderExtractionPreview(statement);
+        } else {
+          msg.textContent = 'Extraction finished. No transactions were imported.';
+          renderExtractionPreview(r);
+        }
         pending = null;
         return r;
       } catch (e) {
@@ -181,18 +236,8 @@
     async function sendFiles(fileList) {
       const list = Array.from(fileList || []);
       if (!list.length) return;
-      let anySuccess = false;
       for (const f of list) {
-        const ok = await sendOne(f);
-        if (ok) {
-          anySuccess = true;
-        } else {
-          break;
-        }
-      }
-      if (anySuccess) {
-        await syncToDashboard();
-        setTimeout(render, 600);
+        if (!(await sendOne(f))) break;
       }
     }
 
@@ -223,10 +268,7 @@
       if (e.key === 'Enter' && pending) {
         e.preventDefault();
         const ok = await sendOne(pending);
-        if (ok) {
-          await syncToDashboard();
-          setTimeout(render, 600);
-        }
+        if (ok) pending = null;
       }
     });
 

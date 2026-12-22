@@ -54,6 +54,30 @@ db.exec(`
     PRIMARY KEY (customer_id, id),
     FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS mpesa_imports (
+    id TEXT PRIMARY KEY,
+    customer_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'extracted',
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    transaction_count INTEGER NOT NULL,
+    rejected_count INTEGER NOT NULL DEFAULT 0,
+    ignored_count INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS mpesa_imports_customer_expiry_idx
+    ON mpesa_imports (customer_id, expires_at);
+
+  CREATE TABLE IF NOT EXISTS mpesa_import_rows (
+    import_id TEXT NOT NULL,
+    row_index INTEGER NOT NULL,
+    transaction_json TEXT NOT NULL,
+    PRIMARY KEY (import_id, row_index),
+    FOREIGN KEY (import_id) REFERENCES mpesa_imports(id) ON DELETE CASCADE
+  );
 `);
 
 function hashPassword(password) {

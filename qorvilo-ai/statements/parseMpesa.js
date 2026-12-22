@@ -1,12 +1,27 @@
 'use strict';
 // Parses Safaricom M-PESA statement text (from the PDF) or the CSV export.
 // Columns: Receipt No | Completion Time | Details | Status | Paid in | Withdrawn | Balance
-
-const RECORD_START = /(?=\b[A-Z0-9]{10}\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})/;
+const RECORD_START = /\b[A-Z0-9]{10}\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}/g;
 const RECORD = /^([A-Z0-9]{10})\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s+(.*?)\s+(Completed|Failed|Reversed|Cancelled|Pending)\s+(-?[\d,]+\.\d{2})(?:\s+(-?[\d,]+\.\d{2}))?(?:\s+(-?[\d,]+\.\d{2}))?/is;
 
 const num = (s) => parseFloat(String(s).replace(/,/g, ''));
-const IN_WORDS = /funds received|received from|business payment from|salary|deposit of funds|promotion|overdraft of credit|reversal|withdraw from|loan disbursement/i;
+const IN_WORDS = /funds received|received from|business payment from|salary|deposit of funds|promotion|overdraft of credit|loan disbursement/i;
+const OUT_WORDS = /customer transfer to|merchant payment to|pay ?bill to|send money to|withdrawal at agent|airtime purchase|funds sent to/i;
+
+function isValidDate(date) {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    !Number.isNaN(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === date;
+}
+
+function isValidTime(time) {
+  const match = /^(\d{2}):(\d{2}):(\d{2})$/.exec(time);
+  return Boolean(match) &&
+    Number(match[1]) <= 23 &&
+    Number(match[2]) <= 59 &&
+    Number(match[3]) <= 59;
+}
 
 function txFingerprint(t) {
   const id = String(t.id).replace(/~qorvilo-[a-f0-9]{12}(?:-\d+)?$/i, '');
@@ -14,8 +29,10 @@ function txFingerprint(t) {
 }
 
 function buildTx(receipt, date, time, details, status, nums) {
-  if (!/^completed$/i.test(status)) return null; // ignore failed/pending/cancelled
-  const cleanDetails = details.replace(/\s+/g, ' ').trim();
+  if (!/^(completed|reversed)$/i.test(status)) return null;
+  if (!isValidDate(date) || !isValidTime(time)) return null;
+  const originalDescription = String(details).trim();
+  const cleanDetails = originalDescription.replace(/\s+/g, ' ').trim();
   let amount;
   let direction;
   let balance = null;
@@ -23,17 +40,16 @@ function buildTx(receipt, date, time, details, status, nums) {
   if (nums.length >= 3) {
     const [paidIn, withdrawn, bal] = nums;
     balance = bal;
-    if (paidIn > 0 && !(withdrawn > 0)) {
+    if (paidIn > 0 && withdrawn === 0) {
       amount = paidIn;
       direction = 'in';
-    } else if (Math.abs(withdrawn) > 0) {
+    } else if (withdrawn > 0 && paidIn === 0) {
       amount = Math.abs(withdrawn);
       direction = 'out';
     } else {
       return null;
     }
   } else if (nums.length === 2) {
-    // amount + balance, direction resolved later from balance movement
     amount = Math.abs(nums[0]);
     balance = nums[1];
     direction = nums[0] < 0 ? 'out' : null;
@@ -47,25 +63,89 @@ function buildTx(receipt, date, time, details, status, nums) {
     time,
     datetime: `${date}T${time}`,
     details: cleanDetails,
+    originalDescription,
+    normalizedDescription: cleanDetails,
     amount,
     direction,
     balance,
+    status: status.toLowerCase(),
+  };
+}
+
+function pageForOffset(pageRanges, offset) {
+  const page = pageRanges.find((range) => offset >= range.start && offset < range.end);
+  return page ? page.pageNumber : null;
+}
+
+function parseStatementTextDetailed(text, pageRanges = []) {
+  const source = String(text || '').replace(/\r\n?/g, '\n');
+  const starts = [...source.matchAll(RECORD_START)];
+  const txs = [];
+
+  let rejectedRecords = 0;
+  let ignoredRecords = 0;
+
+  starts.forEach((start, index) => {
+    const end = starts[index + 1] ? starts[index + 1].index : source.length;
+    const chunk = source.slice(start.index, end).trim();
+    const m = RECORD.exec(chunk);
+    if (!m) {
+      rejectedRecords++;
+      return;
+    }
+
+    if (!/^(completed|reversed)$/i.test(m[5])) {
+      ignoredRecords++;
+      return;
+    }
+
+    const nums = [m[6], m[7], m[8]].filter((x) => x !== undefined).map(num);
+    const tx = buildTx(m[1], m[2], m[3], m[4], m[5], nums);
+    if (!tx || !Number.isFinite(tx.amount) || tx.amount <= 0) {
+      rejectedRecords++;
+      return;
+    }
+    tx.pageNumber = pageForOffset(pageRanges, start.index);
+    txs.push(tx);
+  });
+
+  const transactions = finalize(txs);
+  return {
+    transactions,
+    recordsFound: starts.length,
+    rejectedRecords,
+    ignoredRecords,
+    duplicateRecords: Math.max(
+      0,
+      starts.length - rejectedRecords - ignoredRecords - transactions.length
+    ),
   };
 }
 
 function parseStatementText(text) {
-  const flat = String(text)
-    .replace(/\b(Receipt No\.?|Completion Time|Details|Transaction Status|Paid In|Withdrawn|Balance)\b/gi, ' ')
-    .replace(/\s+/g, ' ');
-  const txs = [];
-  for (const chunk of flat.split(RECORD_START)) {
-    const m = RECORD.exec(chunk.trim());
-    if (!m) continue;
-    const nums = [m[6], m[7], m[8]].filter((x) => x !== undefined).map(num);
-    const tx = buildTx(m[1], m[2], m[3], m[4], m[5], nums);
-    if (tx) txs.push(tx);
-  }
-  return finalize(txs);
+  return parseStatementTextDetailed(text).transactions;
+}
+
+function parseStatementPagesDetailed(pages) {
+  const chunks = [];
+  const pageRanges = [];
+  let length = 0;
+
+  pages.forEach((page) => {
+    const text = String(page.text || '');
+    const start = length;
+    chunks.push(text);
+    length += text.length;
+    pageRanges.push({
+      start,
+      end: length,
+      pageNumber: Number(page.pageNumber) || null,
+    });
+    chunks.push('\n');
+    length++;
+  });
+
+  return parseStatementTextDetailed(chunks.join(''), pageRanges);
 }
 
 function splitCsvLine(line) {
@@ -126,7 +206,7 @@ function parseStatementCsv(text) {
   return finalize(txs);
 }
 
-// Sort oldest-first, drop duplicate entries, resolve ambiguous directions.
+// Sort oldest-first, drop duplicates, and infer direction only from explicit evidence.
 function finalize(txs) {
   const seen = new Set();
   const uniq = [];
@@ -140,12 +220,23 @@ function finalize(txs) {
   let prev = null;
   for (const t of uniq) {
     if (!t.direction) {
-      if (prev !== null && t.balance !== null) t.direction = t.balance > prev ? 'in' : 'out';
-      else t.direction = IN_WORDS.test(t.details) ? 'in' : 'out';
+      if (prev !== null && t.balance !== null && t.balance !== prev) {
+        t.direction = t.balance > prev ? 'in' : 'out';
+      } else if (IN_WORDS.test(t.details)) {
+        t.direction = 'in';
+      } else if (OUT_WORDS.test(t.details)) {
+        t.direction = 'out';
+      }
     }
     if (t.balance !== null) prev = t.balance;
   }
   return uniq;
 }
 
-module.exports = { parseStatementText, parseStatementCsv, txFingerprint };
+module.exports = {
+  parseStatementText,
+  parseStatementTextDetailed,
+  parseStatementPagesDetailed,
+  parseStatementCsv,
+  txFingerprint,
+};
