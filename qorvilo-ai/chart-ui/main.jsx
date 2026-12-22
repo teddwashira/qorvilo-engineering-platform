@@ -44,17 +44,34 @@ function FinancialActivityChart() {
   const [chartState, setChartState] = useState(
     () => window.qorviloChartState || { data: [], period: 6 }
   );
+  const [chartReady, setChartReady] = useState(false);
+
 
   useEffect(() => {
-    const chart = document.getElementById("evil-chart-root")?.closest(".chart");
-    chart?.classList.add("has-evilcharts");
+    const chartRoot = document.getElementById("evil-chart-root");
+    const chart = chartRoot?.closest(".chart");
+
+    if (!chartRoot || !chart) return;
+
+    chart.classList.add("has-evilcharts");
+
+    // Measure the exact element that Recharts will fill before mounting it.
+    const resizeObserver = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+
+      const { width, height } = entry.contentRect;
+      setChartReady(width > 0 && height > 0);
+    });
+
+    resizeObserver.observe(chartRoot);
 
     const updateChart = (event) => setChartState(event.detail);
     window.addEventListener("qorvilo:chart-data", updateChart);
 
     return () => {
+      resizeObserver.disconnect();
       window.removeEventListener("qorvilo:chart-data", updateChart);
-      chart?.classList.remove("has-evilcharts");
+      chart.classList.remove("has-evilcharts");
     };
   }, []);
 
@@ -63,6 +80,11 @@ function FinancialActivityChart() {
   );
 
   if (!hasActivity) return <ChartEmptyState />;
+
+  // Do not mount the chart while its container is hidden.
+  if (!chartReady) {
+    return <div aria-hidden="true" />;
+  }
 
   return (
     <EvilAreaChart

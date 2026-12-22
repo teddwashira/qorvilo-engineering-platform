@@ -2787,6 +2787,47 @@ body.light-theme .welcome-section p { color: var(--muted); }
   .welcome-section { flex-direction: column; }
 }
 
+.feature-tabs {
+  position: relative;
+  isolation: isolate;
+}
+
+.feature-tabs::before {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  left: 0;
+  width: var(--tab-indicator-width, 0);
+  height: var(--tab-indicator-height, 0);
+  border-radius: 10px;
+  background: var(--accent);
+  content: "";
+  pointer-events: none;
+  transform: translate(
+    var(--tab-indicator-x, 0),
+    var(--tab-indicator-y, 0)
+  );
+}
+
+.feature-tabs.has-tab-indicator .feature-tab.active {
+  background: transparent;
+}
+
+.feature-tab {
+  position: relative;
+  z-index: 1;
+  transition:
+    background 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.feature-tab.active {
+  color: #211b32;
+  box-shadow: 0 5px 16px rgba(110, 85, 220, 0.18);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

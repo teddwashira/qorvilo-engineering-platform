@@ -536,40 +536,7 @@ const overviewOnlySections = [
   document.getElementById("recent-transactions-panel")
 ].filter(Boolean);
 
-function activateFeatureTab(tabName) {
-  const targetTab = tabName || "overview";
-  tabButtons.forEach(btn => {
-    const active = btn.dataset.tab === targetTab;
-    btn.classList.toggle("active", active);
-    btn.setAttribute("aria-selected", String(active));
-  });
-  overviewOnlySections.forEach(sec => {
-    sec.hidden = targetTab !== "overview";
-  });
-  tabPanels.forEach(panel => {
-    const matches = panel.dataset.tabPanel === targetTab;
-    panel.hidden = !matches;
-    panel.classList.toggle("active", matches);
-  });
-  const legacyMap = {
-    forecasting: "forecast",
-    recommendations: "recommendations",
-    assistant: "assistant",
-    anomalies: "anomalies"
-  };
-  Object.entries(legacyMap).forEach(([key, sectionId]) => {
-    const el = document.getElementById(sectionId);
-    if (!el) return;
-    const shouldShow = targetTab === key;
-    el.hidden = !shouldShow;
-    el.classList.toggle("active", shouldShow);
-  });
-  if (targetTab === "budgeting") renderBudgetAndMyMoney();
-}
-
-tabButtons.forEach(btn => {
-  btn.addEventListener("click", () => activateFeatureTab(btn.dataset.tab));
-});
+function activateFeatureTab(tabName) { selectTab(tabName); }
 
 document.getElementById("forecast-nav")?.addEventListener("click", e => { e.preventDefault(); activateFeatureTab("forecasting"); });
 document.getElementById("recommendations-nav")?.addEventListener("click", e => { e.preventDefault(); activateFeatureTab("recommendations"); });
@@ -3591,41 +3558,52 @@ marker.on("click", () => {
   const panels = Array.from(document.querySelectorAll("[data-tab-panel], #forecast, #recommendations, #assistant, #anomalies"));
   const overviewSections = Array.from(document.querySelectorAll(".stats-grid:not(.budget-summary-grid), .dashboard-grid, #recent-transactions-panel"));
 
-  function selectTab(tab) {
-    const active = tab || "overview";
-    document.querySelectorAll(".feature-tab").forEach((b) => {
-      const match = b.dataset.tab === active;
-      b.classList.toggle("active", match);
-      b.setAttribute("aria-selected", String(match));
+
+function selectTab(tab) {
+  const active = tab || "overview";
+
+  document.querySelectorAll(".feature-tab").forEach((b) => {
+    const match = b.dataset.tab === active;
+    b.classList.toggle("active", match);
+    b.setAttribute("aria-selected", String(match));
+  });
+
+  overviewSections.forEach((el) => {
+    el.hidden = active !== "overview";
+    el.style.display = active === "overview" ? "" : "none";
+  });
+
+  panels.forEach((p) => {
+    p.hidden = true;
+    p.classList.remove("active");
+    p.style.display = "none";
+  });
+
+  const map = {
+    forecasting: ["forecast", '[data-tab-panel="forecasting"]'],
+    budgeting: ["tab-budgeting", '[data-tab-panel="budgeting"]'],
+    recommendations: ["recommendations", '[data-tab-panel="recommendations"]'],
+    assistant: ["assistant", '[data-tab-panel="assistant"]'],
+    anomalies: ["anomalies", '[data-tab-panel="anomalies"]']
+  };
+
+  if (active !== "overview" && map[active]) {
+    map[active].forEach((sel) => {
+      const el = sel.startsWith("[")
+        ? document.querySelector(sel)
+        : document.getElementById(sel);
+
+      if (el) {
+        el.hidden = false;
+        el.classList.add("active");
+        el.style.display = "";
+      }
     });
-    overviewSections.forEach((el) => {
-      el.hidden = active !== "overview";
-      el.style.display = active === "overview" ? "" : "none";
-    });
-    panels.forEach((p) => {
-      p.hidden = true;
-      p.classList.remove("active");
-      p.style.display = "none";
-    });
-    const map = {
-      forecasting: ["forecast", '[data-tab-panel="forecasting"]'],
-      budgeting: ["tab-budgeting", '[data-tab-panel="budgeting"]'],
-      recommendations: ["recommendations", '[data-tab-panel="recommendations"]'],
-      assistant: ["assistant", '[data-tab-panel="assistant"]'],
-      anomalies: ["anomalies", '[data-tab-panel="anomalies"]']
-    };
-    if (active !== "overview" && map[active]) {
-      map[active].forEach((sel) => {
-        const el = sel.startsWith("[") ? document.querySelector(sel) : document.getElementById(sel);
-        if (el) {
-          el.hidden = false;
-          el.classList.add("active");
-          el.style.display = "";
-        }
-      });
-    }
-    if (active === "budgeting") renderBudget();
   }
+
+  if (active === "budgeting") { renderBudget(); renderBudgetAndMyMoney(); }
+}
+
 
   document.querySelectorAll(".feature-tab").forEach((b) => {
     b.addEventListener("click", (e) => {
@@ -3637,13 +3615,21 @@ marker.on("click", () => {
   let budgetData = (() => {
     try {
       const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-      if (s) return { savings: Number(s.savings) || 0, categories: Object.assign(Object.fromEntries(CATEGORIES.map((c) => [c, 0])), s.categories || {}) };
+      if (s) return {
+        savings: Number(s.savings) || 0,
+        categories: Object.assign(Object.fromEntries(CATEGORIES.map((c) => [c, 0])), s.categories || {})
+      };
     } catch (_) {}
-    return { savings: 0, categories: Object.fromEntries(CATEGORIES.map((c) => [c, 0])) };
+    return {
+      savings: 0,
+      categories: Object.fromEntries(CATEGORIES.map((c) => [c, 0]))
+    };
   })();
 
   function saveBudget() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(budgetData)); } catch (_) {}
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(budgetData));
+    } catch (_) {}
   }
 
   function getTotals() {
@@ -3671,22 +3657,30 @@ marker.on("click", () => {
 
     const tx = getTxArray();
     if (!netBalance && !totalExpenses && tx.length > 0) {
-      let inc = 0, exp = 0;
+      let inc = 0;
+      let exp = 0;
       tx.forEach((t) => {
         const a = Math.abs(Number(t.amount) || 0);
-        if ((t.type || "").toLowerCase() === "income") inc += a;
-        else { exp += a; const c = CATEGORIES.includes(t.category) ? t.category : "Other"; spentByCat[c] += a; }
+        if ((t.type || "").toLowerCase() === "income") {
+          inc += a;
+        } else {
+          exp += a;
+          const c = CATEGORIES.includes(t.category) ? t.category : "Other";
+          spentByCat[c] += a;
+        }
       });
       totalExpenses = exp;
       netBalance = inc - exp;
     }
 
     if (!netBalance) {
-      const balEl = Array.from(document.querySelectorAll(".stat-card h3, .stat-card .stat-value")).find((el) => !el.id || !el.id.includes("mymoney"));
+      const balEl = Array.from(document.querySelectorAll(".stat-card h3, .stat-card .stat-value"))
+        .find((el) => !el.id || !el.id.includes("mymoney"));
       if (balEl) netBalance = parseNum(balEl.textContent);
     }
     if (!totalExpenses) {
-      const expEl = Array.from(document.querySelectorAll(".stat-card h3, .stat-card .stat-value")).find((el) => !el.id || !el.id.includes("budget-actual"));
+      const expEl = Array.from(document.querySelectorAll(".stat-card h3, .stat-card .stat-value"))
+        .find((el) => !el.id || !el.id.includes("budget-actual"));
       if (expEl) totalExpenses = parseNum(expEl.textContent);
     }
 
@@ -3698,17 +3692,25 @@ marker.on("click", () => {
 
   function doTransfer(dest, rawAmt) {
     const amt = Number(rawAmt);
-    if (!Number.isFinite(amt) || amt <= 0) { notify("Enter an amount greater than 0."); return false; }
+    if (!Number.isFinite(amt) || amt <= 0) {
+      notify("Enter an amount greater than 0.");
+      return false;
+    }
     const t = getTotals();
-    if (amt > t.myMoney) { notify("Not enough in My Money (" + fmtMoney(t.myMoney) + ")."); return false; }
-    if (dest === "savings") budgetData.savings = (Number(budgetData.savings) || 0) + amt;
-    else {
+    if (amt > t.myMoney) {
+      notify("Not enough in My Money (" + fmtMoney(t.myMoney) + ").");
+      return false;
+    }
+    if (dest === "savings") {
+      budgetData.savings = (Number(budgetData.savings) || 0) + amt;
+    } else {
       const c = CATEGORIES.includes(dest) ? dest : "Other";
       budgetData.categories[c] = (Number(budgetData.categories[c]) || 0) + amt;
     }
     saveBudget();
     renderBudget();
-    notify("Moved " + fmtMoney(amt) + " from My Money to " + (dest === "savings" ? "Savings Reserve" : dest + " Budget") + ".");
+    notify("Moved " + fmtMoney(amt) + " from My Money to " +
+      (dest === "savings" ? "Savings Reserve" : dest + " Budget") + ".");
     return true;
   }
 
@@ -3731,7 +3733,14 @@ marker.on("click", () => {
         const spent = Number(t.spentByCat[cat]) || 0;
         const pct = alloc > 0 ? Math.min(100, (spent / alloc) * 100) : 0;
         const over = alloc > 0 && spent > alloc;
-        return '<div class="budget-cat-card"><div class="budget-cat-top"><strong>' + cat + '</strong><span>' + fmtMoney(spent) + ' / ' + fmtMoney(alloc) + '</span></div><div class="budget-progress-track"><div class="budget-progress-fill ' + (over ? "over-budget" : "") + '" style="width:' + pct + '%"></div></div><div class="budget-quick-row"><input type="number" min="1" step="0.01" placeholder="KES from My Money" data-q-in="' + cat + '"><button type="button" class="secondary-button" data-q-btn="' + cat + '">+ Move</button></div></div>';
+        return '<div class="budget-cat-card"><div class="budget-cat-top"><strong>' + cat +
+          '</strong><span>' + fmtMoney(spent) + " / " + fmtMoney(alloc) +
+          '</span></div><div class="budget-progress-track"><div class="budget-progress-fill ' +
+          (over ? "over-budget" : "") + '" style="width:' + pct + '%"></div></div>' +
+          '<div class="budget-quick-row"><input type="number" min="1" step="0.01" ' +
+          'placeholder="KES from My Money" data-q-in="' + cat + '">' +
+          '<button type="button" class="secondary-button" data-q-btn="' + cat +
+          '">+ Move</button></div></div>';
       }).join("");
 
       grid.querySelectorAll("[data-q-btn]").forEach((btn) => {
@@ -3757,13 +3766,17 @@ marker.on("click", () => {
   const resetBtn = document.getElementById("reset-allocations-btn");
   if (resetBtn) {
     resetBtn.addEventListener("click", () => {
-      budgetData = { savings: 0, categories: Object.fromEntries(CATEGORIES.map((c) => [c, 0])) };
+      budgetData = {
+        savings: 0,
+        categories: Object.fromEntries(CATEGORIES.map((c) => [c, 0]))
+      };
       saveBudget();
       renderBudget();
       notify("Allocations reset.");
     });
   }
 
+  window.qorviloSyncBudget = renderBudget;
   selectTab("overview");
   setTxOpen(false);
   renderBudget();
@@ -4519,36 +4532,57 @@ marker.on("click", () => {
     document.body.appendChild(sec);
   }
 
+  let activeTab = null;
+  let switchGeneration = 0;
+
   function openTab(tabName) {
     ensureOverviewIds();
     ensureAccountsPanelExists();
     const target = PANEL_MAP[tabName] ? tabName : "overview";
     const allIds = Array.from(new Set(Object.values(PANEL_MAP).flat()));
+    const generation = ++switchGeneration;
 
-    document.querySelectorAll(".feature-tab").forEach((btn) => {
-      const isMatch = btn.dataset.tab === target;
-      btn.classList.toggle("active", isMatch);
-      btn.setAttribute("aria-selected", String(isMatch));
-    });
+    const applyTab = () => {
+      if (generation !== switchGeneration) return;
 
-    allIds.forEach((id) => {
-      const el = document.getElementById(id);
-      if (!el) return;
-      const show = PANEL_MAP[target].includes(id);
-      el.hidden = !show;
-      el.classList.toggle("active", show);
-      if (show) {
-        el.style.removeProperty("display");
-      } else {
-        el.style.setProperty("display", "none", "important");
+      document.querySelectorAll(".feature-tab").forEach((btn) => {
+        const isMatch = btn.dataset.tab === target;
+        btn.classList.toggle("active", isMatch);
+        btn.setAttribute("aria-selected", String(isMatch));
+      });
+
+      allIds.forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const show = PANEL_MAP[target].includes(id);
+        el.hidden = !show;
+        el.classList.toggle("active", show);
+        if (show) {
+          el.style.removeProperty("display");
+        } else {
+          el.style.setProperty("display", "none", "important");
+        }
+      });
+
+      activeTab = target;
+
+      if (target === "budgeting" && typeof window.qorviloSyncBudget === "function") {
+        try { window.qorviloSyncBudget(); } catch (_) {}
       }
-    });
+      if (target === "forecasting" && typeof window.qorviloRunForecast === "function") {
+        try { window.qorviloRunForecast(1); } catch (_) {}
+      }
+    };
 
-    if (target === "budgeting" && typeof window.qorviloSyncBudget === "function") {
-      try { window.qorviloSyncBudget(); } catch (_) {}
-    }
-    if (target === "forecasting" && typeof window.qorviloRunForecast === "function") {
-      try { window.qorviloRunForecast(1); } catch (_) {}
+    if (activeTab === null) {
+      applyTab();
+    } else if (activeTab === target) {
+      window.qorviloMotion?.cancelTabTransition?.();
+      applyTab();
+    } else if (window.qorviloMotion?.transitionTabContent) {
+      window.qorviloMotion.transitionTabContent(applyTab);
+    } else {
+      applyTab();
     }
   }
 
